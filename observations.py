@@ -2,8 +2,8 @@
 import json, os, math, urllib.request, urllib.parse
 from datetime import datetime
 from pathlib import Path
-FIELDS={'training','paddock','comment','warmup','body','transport'}
-LABELS={'training':'調教','paddock':'パドック','comment':'厩舎コメント','warmup':'返し馬','body':'馬体状態','transport':'輸送'}
+FIELDS={'paddock','rest','warmup','body','transport'}
+LABELS={'paddock':'パドック','rest':'休養','warmup':'返し馬','body':'馬体状態','transport':'輸送'}
 def load_observations(now):
     path=os.getenv('CONDITION_FEED_FILE'); url=os.getenv('CONDITION_FEED_URL')
     if not path and not url: return [],'追加データ配信元未接続'
@@ -23,8 +23,6 @@ def load_observations(now):
         return [],'追加データ取得失敗'
 def merge(races,now):
     rows,status=load_observations(now)
-    from condition_auto import collect
-    rows.extend(collect(races,now))
     index={}; accepted=0
     for x in rows:
         if not isinstance(x,dict) or x.get('score') is not None: continue

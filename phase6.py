@@ -5,7 +5,7 @@ from pathlib import Path
 from datetime import datetime, timedelta
 import numpy as np
 W=dict(recent=25,sp=10,klass=10,distance=10,going=9,time=8,jockey=8,pace=8,bias=5,gate=4,weight=3)
-C=dict(body=25,training=20,paddock=20,rest=15,comment=10,warmup=5,transport=5)
+C=dict(body=30,paddock=30,rest=20,warmup=15,transport=5)
 def avg(xs): return sum(xs)/len(xs) if xs else None
 def clip(x): return max(0,min(100,x))
 def val(x): return isinstance(x,(int,float)) and math.isfinite(x) and 0<=x<=100
@@ -180,7 +180,8 @@ def process(races,current,history,now,raw,history_dir,state_path):
   winners=[x.split(':')[1] for x in o if x.startswith('win:')]; winner=winners[0] if len(winners)==1 else None
   if winner not in f['win']:continue
   brier.append(sum((p-(no==winner))**2 for no,p in f['win'].items()))
-  for s,p in f.get('alternatives',{}).items():loss[s].append(-math.log(max(1e-9,p.get(winner,0))))
+  if f.get('model_version') == '8.4':
+   for s,p in f.get('alternatives',{}).items():loss[s].append(-math.log(max(1e-9,p.get(winner,0))))
   for kind,choices in [('win',[max(f['win'],key=f['win'].get)]),('pair',[x['pair'] for x in f['pair'] if x['p']>=.5]),('wide',[x['pair'] for x in f['wide'] if x['p']>=.7])]:
    if not any(x.startswith(kind+':') for x in o):continue
    for choice in choices:
@@ -198,7 +199,7 @@ def process(races,current,history,now,raw,history_dir,state_path):
    seed=int.from_bytes(hashlib.sha256(k.encode()).digest()[:4],'big'); f=simulate(r,scale,seed=seed)
    if f:
     if validation and validation['test']>=20 and validation['candidate']<validation['baseline'] and r['coverage']>=.9: f['grade']='S' if validation['test']>=100 and r['coverage']>=.97 else 'A'
-    f['at']=now.isoformat(); f['start']=t.isoformat(); f['alternatives']={str(s):simulate(r,s,50000,seed)['win'] for s in scales}; ledger[k]=f; r['analysis']={x:f[x] for x in ('trials','stars','grade','pair','wide','win','coverage')}
+    f['model_version']='8.4'; f['at']=now.isoformat(); f['start']=t.isoformat(); f['alternatives']={str(s):simulate(r,s,50000,seed)['win'] for s in scales}; ledger[k]=f; r['analysis']={x:f[x] for x in ('trials','stars','grade','pair','wide','win','coverage')}
   elif k in ledger:r['analysis']= {x:ledger[k][x] for x in ('trials','stars','grade','pair','wide','win','coverage')}
   if k in outcomes and k in ledger and k not in actual:ledger[k].pop('final_active',None)
  # Historical replay is separate from live ledger; use at most 12 recent completed races per run.
