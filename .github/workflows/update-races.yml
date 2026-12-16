@@ -5,18 +5,13 @@ on:
     - cron: '*/10 0-12 * * *'
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: race-data-update
   cancel-in-progress: false
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,25 +20,34 @@ jobs:
       - name: Check authorization
         env:
           AUTH: ${{ vars.NAR_USE_AUTHORIZED }}
-        run: test "$AUTH" = yes || (echo 'Confirm automated acquisition and public redistribution authorization before enabling NAR_USE_AUTHORIZED'; exit 1)
+        run: test "$AUTH" = yes || (echo 'Data authorization required'; exit 1)
       - uses: actions/cache@v4
         with:
           path: .race-cache
-          key: nar-history-${{ github.run_id }}
+          key: nar-history-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: nar-history-
-      - run: python update.py
+      - uses: actions/cache/restore@v4
+        with:
+          path: .phase6-state
+          key: phase6-ledger-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: phase6-ledger-
+      - run: pip install numpy==2.2.6
+      - run: python -u update.py
         env:
           NAR_USE_AUTHORIZED: ${{ vars.NAR_USE_AUTHORIZED }}
+      - uses: actions/cache/save@v4
+        with:
+          path: .phase6-state
+          key: phase6-ledger-${{ github.run_id }}-${{ github.run_attempt }}
       - run: |
           mkdir -p site/data
           cp index.html site/index.html
-          cp data/races.json site/data/races.json
+          cp data/races.json data/stats.json site/data/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages
           path: site
-      - uses: actions/deploy-pages@v4
-        id: deployment
   deploy:
     needs: update
     runs-on: ubuntu-latest
