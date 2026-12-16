@@ -1,0 +1,27 @@
+name: Update race data
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: race-data-update
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python update.py
+        env:
+          RACE_FEED_URL: ${{ secrets.RACE_FEED_URL }}
+          RACE_FEED_TOKEN: ${{ secrets.RACE_FEED_TOKEN }}
+      - run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/races.json
+          git diff --cached --quiet || (git commit -m 'Update race data' && git push)
