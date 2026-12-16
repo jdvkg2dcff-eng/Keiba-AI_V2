@@ -1,0 +1,180 @@
+"""Phase 6: chronological features, forecast ledger, outcome evaluation and calibration."""
+import json, math, re, hashlib, os, zipfile, io, csv
+from collections import defaultdict
+from pathlib import Path
+from datetime import datetime, timedelta
+import numpy as np
+W=dict(recent=25,sp=10,klass=10,distance=10,going=9,time=8,jockey=8,pace=8,bias=5,gate=4,weight=3)
+C=dict(body=25,training=20,paddock=20,rest=15,comment=10,warmup=5,transport=5)
+def avg(xs): return sum(xs)/len(xs) if xs else None
+def clip(x): return max(0,min(100,x))
+def val(x): return isinstance(x,(int,float)) and math.isfinite(x) and 0<=x<=100
+def weighted(d,w): return sum(w[k]*(d[k] if val(d.get(k)) else 50) for k in w)/sum(w.values())
+def rid(r): return f"{r['date']}|{r['venue']}|{r['race']}"
+def start(r,now):
+ t=str(r.get('time') or '').replace(':','').zfill(4)
+ try: return datetime.fromisoformat(r['date']+'T'+t[:2]+':'+t[2:]).replace(tzinfo=now.tzinfo)
+ except ValueError: return None
+def pos(h,m):
+ s=next((m.get('コーナー通過順'+str(i)) for i in range(1,9) if m.get('コーナー通過順'+str(i))), '')
+ a=re.findall(r'\d+',s); n=str(h['馬番']); return a.index(n)/max(1,len(a)-1) if n in a and len(a)>=3 else None
+def speed(h,m):
+ try:
+  t=float(h['タイム'])/10; d=float(m['距離']); return d/t if t>0 and d>0 else None
+ except (ValueError,KeyError,ZeroDivisionError): return None
+def enhance(races,current,history,now):
+ from update import key,identity,rank,num
+ hs,rs=current; meta={key(m):m for m in rs}; raw={(key(h),int(h['馬番'])):h for h in hs}; hist=defaultdict(list); standards=defaultdict(list); seen=set()
+ for hh,rr in history:
+  mm={key(m):m for m in rr}
+  for h in hh:
+   k=key(h); ident=(k,h['馬番']); m=mm.get(k); p=rank(h)
+   if ident in seen or not m or not p: continue
+   seen.add(ident); hist[identity(h)].append((k,h,m)); v=speed(h,m)
+   if v: standards[(k[1],m.get('距離'),m.get('馬場'))].append((k[0],v))
+ for a in hist.values(): a.sort(key=lambda x:x[0],reverse=True)
+ refcache={}
+ for r in races:
+  d=r['date'].replace('-',''); k=(d,r['venue'],r['race']); m=meta[k]; earlier=[]
+  # Same-day bias only for a genuinely upcoming race; require paid/finished prior race evidence via full placings.
+  for pk,pm in meta.items():
+   if pk[:2]!=k[:2] or pk[2]>=k[2] or pm.get('芝ダート区分')!=m.get('芝ダート区分') or pm.get('馬場')!=m.get('馬場'): continue
+   runners=[h for (hk,_),h in raw.items() if hk==pk and rank(h)]
+   if len(runners)<3 or not {1,2,3}.issubset({rank(h) for h in runners}): continue
+   earlier.append((pm,runners))
+  effects=defaultdict(list)
+  for pm,rr in earlier:
+   for h in rr:
+    p=pos(h,pm); gate=num(h.get('枠番')); y=float(rank(h)<=3)-3/len(rr)
+    if p is not None: effects['front' if p<=.33 else 'close' if p>=.67 else 'stalk'].append(y)
+    if gate: effects['inner' if gate<=4 else 'outer'].append(y)
+  r['bias_info']={'races':len(earlier),'effects':{k:round(sum(v)/(len(v)+20),3) for k,v in effects.items()}}
+  for h in r['horses']:
+   src=raw[(k,h['no'])]; past=[x for x in hist[identity(src)] if x[0][0]<d][:5]; ratings=h['ratings']; cond=h['condition']; details=h['details']; rest=details.get('rest'); bw=details.get('weight'); change=details.get('change')
+   if rest is not None: cond['rest']=clip(70- max(0,7-rest)*5-max(0,rest-45)*.35)
+   if bw and bw>0 and change is not None: ratings['weight']=clip(75-500*abs(change)/bw)
+   ps=[p for _,ph,pm in past if (p:=pos(ph,pm)) is not None]
+   if ps:
+    p=avg(ps); h['style']='front' if p<=.33 else 'close' if p>=.67 else 'stalk'; details['earlyPosition']=round(p,3)
+   z=[]; same=[]; classes=[]
+   for pk,ph,pm in past:
+    v=speed(ph,pm); refkey=(pk[1],pm.get('距離'),pm.get('馬場'),pk[0]);
+    if refkey not in refcache:
+     ref=[x for day,x in standards[refkey[:3]] if day<pk[0]]; refcache[refkey]=(avg(ref),max(.2,float(np.std(ref)))) if len(ref)>=20 else None
+    if v and refcache[refkey]:
+     a,sd=refcache[refkey]; z.append(clip(50+15*(v-a)/sd))
+     if pk[1]==k[1] and pm.get('距離')==m.get('距離'): same.append(z[-1])
+    prize=num(pm.get('1着賞金(円)')); target=num(m.get('1着賞金(円)')); n=num(pm.get('頭数'))
+    if prize and target and n and n>1: classes.append(clip(100*(n-rank(ph))/(n-1)+10*math.log(prize/target)))
+   if z: ratings['sp']=round(avg(z),2)
+   if same: ratings['time']=round(avg(same),2)
+   if classes: ratings['klass']=round(avg(classes),2)
+   if len(earlier)>=3:
+    ef=r['bias_info']['effects']; gate=num(src.get('枠番')); terms=[ef[x] for x in [h.get('style'), 'inner' if gate and gate<=4 else 'outer' if gate else None] if x in ef]
+    if terms: ratings['bias']=clip(50+100*avg(terms))
+  r['coverage']=round(avg([sum(w for k,w in W.items() if val(h['ratings'].get(k)))/100 for h in r['horses']]),3)
+  r['condition_coverage']=round(avg([sum(w for k,w in C.items() if val(h['condition'].get(k)))/100 for h in r['horses']]),3)
+ return races
+
+def simulate(r,scale=1.,n=500000,seed=1):
+ hs=[h for h in r['horses'] if not h.get('cancelled')]; m=len(hs)
+ if m<3:return None
+ w={k:v for k,v in W.items() if k!='weight'}; scores=np.array([weighted(h['ratings'],w)+.12*(weighted({**h['condition'],'body':h['condition'].get('body',h['ratings'].get('weight'))},C)-50) for h in hs]); noise=np.array([9+.45*sum(not val(h['ratings'].get(k)) for k in W)+.25*sum(not val(h['condition'].get(k)) for k in C) for h in hs])*scale
+ styles=np.array([(-3 if h.get('style')=='front' else 3 if h.get('style')=='close' else 0) for h in hs]); rng=np.random.default_rng(seed); wins=np.zeros(m,dtype=np.int64); pairs=np.zeros((m,m),dtype=np.int64); wide=pairs.copy()
+ for i in range(0,n,20000):
+  b=min(n-i,20000); high=rng.random(b)<(.65 if sum(styles<0)>=3 else .25); slow=(~high)&(rng.random(b)<.3); v=scores+rng.normal(size=(b,m))*noise+(high.astype(int)-slow.astype(int))[:,None]*styles
+  top=np.argsort(-v,axis=1)[:,:3]; wins+=np.bincount(top[:,0],minlength=m)
+  for a,c in [(0,1),(0,2),(1,2)]:
+   x=np.minimum(top[:,a],top[:,c]); y=np.maximum(top[:,a],top[:,c]); z=np.bincount(x*m+y,minlength=m*m).reshape(m,m); wide+=z
+   if c==1:pairs+=z
+ def entries(mat): return [{'pair':f'{min(hs[i]["no"],hs[j]["no"])}-{max(hs[i]["no"],hs[j]["no"])}','p':int(mat[i,j])/n} for i in range(m) for j in range(i+1,m)]
+ p=entries(pairs); q=entries(wide); wp={str(h['no']):int(wins[i])/n for i,h in enumerate(hs)}; peak=max(wp.values()); best=max(x['p'] for x in p); cov=r.get('coverage',0); stars=1+sum(best>=x for x in (.18,.30,.45,.60)); grade='B' if cov>=.8 else 'C' if cov>=.55 else 'D'
+ return dict(trials=n,seed=seed,win=wp,pair=p,wide=q,stars=stars,grade=grade,coverage=cov,scale=scale)
+def payouts(raw):
+ out={}
+ with zipfile.ZipFile(io.BytesIO(raw)) as z:
+  for name in z.namelist():
+   if not name.lower().endswith('payback.csv'):continue
+   b=z.read(name)
+   try:s=b.decode('utf-8-sig')
+   except UnicodeDecodeError:s=b.decode('cp932')
+   for x in csv.DictReader(io.StringIO(s)):
+    d=x['競走年月日']; k=f"{d[:4]}-{d[4:6]}-{d[6:]}|{x['競馬場']}|{int(x['レース番号'])}"; p={}
+    def put(kind,nums,amount):
+     if all(str(v).isdigit() and int(v)>0 for v in nums) and str(amount).isdigit() and int(amount)>0:p[kind+':'+ '-'.join(map(str,sorted(map(int,nums))))]=int(amount)
+    put('win',[x.get('単勝組番')],x.get('単勝払戻金（円）'));put('pair',[x.get('馬複組番1'),x.get('馬複組番2')],x.get('馬複払戻金（円）'))
+    for i in range(1,4):put('wide',[x.get(f'ワイド組番{i}馬番1'),x.get(f'ワイド組番{i}馬番2')],x.get(f'ワイド払戻金{i}（円）'))
+    if 'win:'+str(x.get('単勝組番')) in p:out[k]=p
+ return out
+
+def process(races,current,history,now,raw,history_dir,state_path):
+ enhance(races,current,history,now); path=Path(state_path); path.parent.mkdir(parents=True,exist_ok=True); state=json.loads(path.read_text()) if path.exists() else {'forecasts':{},'outcomes':{}}; ledger=state['forecasts']; outcomes=state['outcomes']; outcomes.update(payouts(raw))
+ from update import key,rank,build
+ # Preserve actual starter list across dates; omit incomplete or tied results from virtual returns.
+ actual=defaultdict(list)
+ for hh,rr in history:
+  for h in hh:
+   d,v,r=key(h); k=f'{d[:4]}-{d[4:6]}-{d[6:]}|{v}|{r}'
+   if k in ledger: actual[k].append(h)
+ for k,rows in actual.items():
+  unique={int(h['馬番']):h for h in rows if rank(h)}; ranks=[rank(h) for h in unique.values()]
+  if len(ranks)>=3 and {1,2,3}.issubset(ranks) and len(set(ranks))==len(ranks):ledger[k]['final_active']=list(unique)
+  else:ledger[k].pop('final_active',None)
+ # Reconcile earlier dates from cached official monthly files as well.
+ for f in Path(history_dir).glob('*.zip'):
+  try:outcomes.update({k:v for k,v in payouts(f.read_bytes()).items() if k in ledger})
+  except (ValueError,zipfile.BadZipFile): print('Payout cache skipped',f.name,flush=True)
+ for r in races:
+  k=rid(r)
+  if k in outcomes and k in ledger and k not in actual:ledger[k].pop('final_active',None)
+ settled=[(k,v,outcomes[k]) for k,v in sorted(ledger.items()) if k in outcomes]; scales=[.8,1.,1.25]; loss={str(s):[] for s in scales}; stats={k:{'n':0,'hit':0,'stake':0,'return':0} for k in ['win','pair','wide']}; brier=[]
+ for k,f,o in settled:
+  # Only settled race with valid winning runner, no cancelled-ticket refund assumptions.
+  winners=[x.split(':')[1] for x in o if x.startswith('win:')]; winner=winners[0] if len(winners)==1 else None
+  if winner not in f['win']:continue
+  brier.append(sum((p-(no==winner))**2 for no,p in f['win'].items()))
+  for s,p in f.get('alternatives',{}).items():loss[s].append(-math.log(max(1e-9,p.get(winner,0))))
+  for kind,choices in [('win',[max(f['win'],key=f['win'].get)]),('pair',[x['pair'] for x in f['pair'] if x['p']>=.5]),('wide',[x['pair'] for x in f['wide'] if x['p']>=.7])]:
+   if not any(x.startswith(kind+':') for x in o):continue
+   for choice in choices:
+    # Skip tickets involving horses absent from final starter list, if known.
+    active=f.get('final_active');
+    if not active or any(int(x) not in active for x in choice.split('-')):continue
+    ret=o.get(kind+':'+choice,0); z=stats[kind]; z['n']+=1;z['hit']+=bool(ret);z['stake']+=100;z['return']+=ret
+ # Holdout last chronological 20%: switch only if both training and holdout improve.
+ eligible=min(map(len,loss.values())); scale=1.; validation=None
+ if eligible>=100:
+  cut=int(eligible*.8); best=min(scales,key=lambda s:avg(loss[str(s)][:cut])); base=avg(loss['1.0'][cut:]); candidate=avg(loss[str(best)][cut:]); scale=best if candidate<base else 1.; validation={'train':cut,'test':eligible-cut,'baseline':base,'candidate':candidate}
+ for r in races:
+  k=rid(r); t=start(r,now); r['noise_scale']=scale
+  if not r.get('completed') and t and t>now:
+   seed=int.from_bytes(hashlib.sha256(k.encode()).digest()[:4],'big'); f=simulate(r,scale,seed=seed)
+   if f:
+    if validation and validation['test']>=20 and validation['candidate']<validation['baseline'] and r['coverage']>=.9: f['grade']='S' if validation['test']>=100 and r['coverage']>=.97 else 'A'
+    f['at']=now.isoformat(); f['start']=t.isoformat(); f['alternatives']={str(s):simulate(r,s,50000,seed)['win'] for s in scales}; ledger[k]=f; r['analysis']={x:f[x] for x in ('trials','stars','grade','pair','wide','win','coverage')}
+  elif k in ledger:r['analysis']= {x:ledger[k][x] for x in ('trials','stars','grade','pair','wide','win','coverage')}
+  if k in outcomes and k in ledger and k not in actual:ledger[k].pop('final_active',None)
+ # Historical replay is separate from live ledger; use at most 12 recent completed races per run.
+ replay=state.setdefault('replay',{}); byday=defaultdict(dict); mm=defaultdict(dict)
+ for hh,rr in history:
+  for h in hh:byday[h['競走年月日']][(key(h),h['馬番'])]=h
+  for m in rr:mm[m['競走年月日']][key(m)]=m
+ today=now.strftime('%Y%m%d'); days=sorted((d for d in byday if d<today),reverse=True)[:7]; budget=12
+ for d in days:
+  if budget<=0:break
+  day=([h for h in byday[d].values()],[m for m in mm[d].values()]); prior=[([h for h in hh if h['競走年月日']<d],[m for m in rr if m['競走年月日']<d]) for hh,rr in history]
+  replay_now=datetime.strptime(d,'%Y%m%d').replace(tzinfo=now.tzinfo)+timedelta(days=1)
+  pending=[m for m in day[1] if f'{d[:4]}-{d[4:6]}-{d[6:]}|{m["競馬場"]}|{int(m["レース番号"])}' not in replay]
+  if not pending:continue
+  chosen={key(m) for m in pending[:budget]}; subset=([h for h in day[0] if key(h) in chosen],[m for m in day[1] if key(m) in chosen]); rr=build(subset,prior,replay_now); enhance(rr,subset,prior,replay_now)
+  for r in rr:
+   k=rid(r); rows=[h for h in subset[0] if key(h)==(d,r['venue'],r['race'])]; winners=[str(h['馬番']) for h in rows if rank(h)==1]; r['horses']=[h for h in r['horses'] if any(int(x['馬番'])==h['no'] and rank(x) for x in rows)];
+   for h in r['horses']:h['ratings'].pop('bias',None)
+   if len(winners)!=1 or len(r['horses'])<3 or not {1,2,3}.issubset({rank(h) for h in rows}):continue
+   f=simulate(r,1.,50000,42)
+   if not f or winners[0] not in f['win']:continue
+   p=f['win']; winner=winners[0]; replay[k]={'brier':sum((v-(no==winner))**2 for no,v in p.items()),'uniform_brier':1-1/len(p),'logloss':-math.log(max(1e-9,p[winner])),'hit':max(p,key=p.get)==winner}; budget-=1
+   if budget<=0:break
+ replay_stats={'n':len(replay),'brier':avg([x['brier'] for x in replay.values()]),'uniform_brier':avg([x['uniform_brier'] for x in replay.values()]),'top1':avg([int(x['hit']) for x in replay.values()]),'trials':50000,'note':'過去日付のみの再構成。確定出走馬・当日馬場と馬体重を使用、発走前保存ではない。'}
+ summary={'updated_at':now.isoformat(),'settled':len(settled),'brier':avg(brier),'stats':stats,'scale':scale,'validation':validation,'forecast_count':len(ledger),'replay':replay_stats,'note':'発走前に保存した予測のみ。仮想各100円、取消・同着等は完全対応未検証。S/Aは検証条件を満たした場合のみ。信頼度は的中保証ではない。'}
+ state['outcomes']={k:v for k,v in outcomes.items() if k in ledger}; tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(state,ensure_ascii=False,allow_nan=False));tmp.replace(path); return summary
