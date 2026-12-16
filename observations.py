@@ -22,7 +22,24 @@ def load_observations(now):
         print('Condition feed unavailable:',type(e).__name__,flush=True)
         return [],'追加データ取得失敗'
 def merge(races,now):
-    rows,status=load_observations(now); index={}; accepted=0
+    rows,status=load_observations(now)
+    from condition_auto import collect
+    rows.extend(collect(races,now))
+    index={}; accepted=0
+    for x in rows:
+        if not isinstance(x,dict) or x.get('score') is not None: continue
+        try:
+            t=datetime.fromisoformat(x['observed_at'])
+            if t.tzinfo is None or t>now: continue
+            for r in races:
+                if (r['date'],r['venue'],r['race'])!=(x['date'],x['venue'],int(x['race'])) or r.get('completed'): continue
+                st=str(r.get('time') or '').replace(':','').zfill(4)
+                start=datetime.fromisoformat(r['date']+'T'+st[:2]+':'+st[2:]).replace(tzinfo=now.tzinfo)
+                if not t<start or now>=start: continue
+                for h in r['horses']:
+                    if h['no']==int(x['no']) and h['name']==x['name'] and x['field'] in FIELDS:
+                        h.setdefault('unscored_observations',{})[x['field']]={'status':str(x.get('status','未校正'))[:100],'observed_at':t.isoformat(),'source':str(x.get('source',''))[:120]}
+        except (KeyError,ValueError,TypeError): continue
     for x in rows:
         try:
             if not isinstance(x,dict) or x['field'] not in FIELDS: continue
