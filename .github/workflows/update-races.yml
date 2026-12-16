@@ -2,26 +2,45 @@ name: Update race data
 on:
   workflow_dispatch:
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '*/10 0-12 * * *'
 permissions:
-  contents: write
+  contents: read
+  pages: write
+  id-token: write
 concurrency:
   group: race-data-update
   cancel-in-progress: false
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Check authorization
+        env:
+          AUTH: ${{ vars.NAR_USE_AUTHORIZED }}
+        run: test "$AUTH" = yes || (echo 'Confirm automated acquisition and public redistribution authorization before enabling NAR_USE_AUTHORIZED'; exit 1)
+      - uses: actions/cache@v4
+        with:
+          path: .race-cache
+          key: nar-history-${{ github.run_id }}
+          restore-keys: nar-history-
       - run: python update.py
         env:
-          RACE_FEED_URL: ${{ secrets.RACE_FEED_URL }}
-          RACE_FEED_TOKEN: ${{ secrets.RACE_FEED_TOKEN }}
+          NAR_USE_AUTHORIZED: ${{ vars.NAR_USE_AUTHORIZED }}
       - run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add data/races.json
-          git diff --cached --quiet || (git commit -m 'Update race data' && git push)
+          mkdir -p site/data
+          cp index.html site/index.html
+          cp data/races.json site/data/races.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deployment
