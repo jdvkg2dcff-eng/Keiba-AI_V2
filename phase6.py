@@ -24,14 +24,17 @@ def speed(h,m):
  except (ValueError,KeyError,ZeroDivisionError): return None
 def enhance(races,current,history,now):
  from update import key,identity,rank,num
- hs,rs=current; meta={key(m):m for m in rs}; raw={(key(h),int(h['馬番'])):h for h in hs}; hist=defaultdict(list); standards=defaultdict(list); seen=set()
+ hs,rs=current; meta={key(m):m for m in rs}; raw={(key(h),int(h['馬番'])):h for h in hs}; hist=defaultdict(list); standards=defaultdict(list); gate_history=defaultdict(list); gate_pool=defaultdict(list); seen=set()
  for hh,rr in history:
   mm={key(m):m for m in rr}
   for h in hh:
    k=key(h); ident=(k,h['馬番']); m=mm.get(k); p=rank(h)
    if ident in seen or not m or not p: continue
    seen.add(ident); hist[identity(h)].append((k,h,m)); v=speed(h,m)
-   if v: standards[(k[1],m.get('距離'),m.get('馬場'))].append((k[0],v))
+   if v: standards[(k[1],m.get('距離'),m.get('馬場'))].append((k[0],v)); standards[(k[1],m.get('距離'),None)].append((k[0],v))
+   gate=num(h.get('枠番')); n=num(m.get('頭数'))
+   if gate and n and n>1 and p<=n:
+    observation=(k[0],100*(n-p)/(n-1)); gate_history[(k[1],m.get('距離'),int(gate))].append(observation); gate_pool[(k[1],m.get('芝ダート区分'),int(gate))].append(observation)
  for a in hist.values(): a.sort(key=lambda x:x[0],reverse=True)
  refcache={}
  for r in races:
@@ -50,28 +53,64 @@ def enhance(races,current,history,now):
     if gate: effects['inner' if gate<=4 else 'outer'].append(y)
   r['bias_info']={'races':len(earlier),'effects':{k:round(sum(v)/(len(v)+20),3) for k,v in effects.items()}}
   for h in r['horses']:
-   src=raw[(k,h['no'])]; past=[x for x in hist[identity(src)] if x[0][0]<d][:5]; ratings=h['ratings']; cond=h['condition']; details=h['details']; rest=details.get('rest'); bw=details.get('weight'); change=details.get('change')
+   src=raw[(k,h['no'])]; allpast=[x for x in hist[identity(src)] if x[0][0]<d]; past=allpast[:5]; ratings=h['ratings']; cond=h['condition']; details=h['details']; rest=details.get('rest'); bw=details.get('weight'); change=details.get('change')
+   # Use observed related-condition records only; label proxy features.
+   proxy=h.setdefault('feature_provenance',{})
+   def performance(rows):
+    vals=[]
+    for _,ph,pm in rows:
+     n=num(pm.get('頭数')); p=rank(ph)
+     if n and n>1 and p and p<=n: vals.append(100*(n-p)/(n-1))
+    return avg(vals)
+   dist=num(m.get('距離'))
+   if 'distance' not in ratings and dist:
+    v=performance([x for x in allpast if num(x[2].get('距離')) and abs(num(x[2].get('距離'))-dist)<=200][:20])
+    if v is not None: ratings['distance']=v; proxy['distance']='近似距離±200mの実績'
+   if 'going' not in ratings and m.get('馬場') in ('良','稍重','重','不良'):
+    bands={'良':0,'稍重':1,'重':2,'不良':3}; target=bands[m['馬場']]
+    v=performance([x for x in allpast if x[2].get('馬場') in bands and abs(bands[x[2]['馬場']]-target)<=1][:20])
+    if v is not None: ratings['going']=v; proxy['going']='隣接馬場状態の実績'
+   gate=num(src.get('枠番'))
+   if gate:
+    obs=[v for day,v in gate_history[(k[1],m.get('距離'),int(gate))] if day<d]
+    if len(obs)>=10: ratings['gate']=(sum(obs)+500)/(len(obs)+10); proxy['gate']='同場同距離の過去枠成績（縮小推定）'
+   if gate and 'gate' not in ratings:
+    obs=[v for day,v in gate_pool[(k[1],m.get('芝ダート区分'),int(gate))] if day<d]
+    if len(obs)>=10: ratings['gate']=(sum(obs)+1000)/(len(obs)+20); proxy['gate']='同場・同走路の枠実績（距離混合）'
+   if 'body' not in cond and bw and bw>0 and change is not None:
+    cond['body']=clip(65-500*abs(change)/bw); proxy['body']='馬体重増減による代理評価・健康状態ではない'
+   region={'水沢':'岩手','盛岡':'岩手','川崎':'川崎','浦和':'浦和','船橋':'船橋','大井':'大井','園田':'兵庫','姫路':'兵庫','名古屋':'愛知','笠松':'笠松','金沢':'金沢','高知':'高知','佐賀':'佐賀','門別':'北海道'}.get(k[1]); home=src.get('調教師所属','')
+   if region and home:
+    details['transportRegion']='同所属地域' if region==home else '所属地域相違（輸送の有無は不明）'
    if rest is not None: cond['rest']=clip(70- max(0,7-rest)*5-max(0,rest-45)*.35)
    if bw and bw>0 and change is not None: ratings['weight']=clip(75-500*abs(change)/bw)
    ps=[p for _,ph,pm in past if (p:=pos(ph,pm)) is not None]
    if ps:
     p=avg(ps); h['style']='front' if p<=.33 else 'close' if p>=.67 else 'stalk'; details['earlyPosition']=round(p,3)
+    v=performance([x for x in allpast[:20] if pos(x[1],x[2]) is not None and abs(pos(x[1],x[2])-p)<=.25])
+    if v is not None: ratings['pace']=v; proxy['pace']='通常脚質での過去成績（展開適性の代理）'
    z=[]; same=[]; classes=[]
    for pk,ph,pm in past:
     v=speed(ph,pm); refkey=(pk[1],pm.get('距離'),pm.get('馬場'),pk[0]);
     if refkey not in refcache:
-     ref=[x for day,x in standards[refkey[:3]] if day<pk[0]]; refcache[refkey]=(avg(ref),max(.2,float(np.std(ref)))) if len(ref)>=20 else None
+     ref=[x for day,x in standards[refkey[:3]] if day<pk[0]]; fallback=len(ref)<20
+     if fallback: ref=[x for day,x in standards[(refkey[0],refkey[1],None)] if day<pk[0]]
+     refcache[refkey]=(avg(ref),max(.2,float(np.std(ref))),fallback) if len(ref)>=20 else None
     if v and refcache[refkey]:
-     a,sd=refcache[refkey]; z.append(clip(50+15*(v-a)/sd))
+     a,sd,fallback=refcache[refkey];
+     if fallback: proxy['sp']='同場同距離・馬場混合基準'
+     z.append(clip(50+15*(v-a)/sd))
      if pk[1]==k[1] and pm.get('距離')==m.get('距離'): same.append(z[-1])
     prize=num(pm.get('1着賞金(円)')); target=num(m.get('1着賞金(円)')); n=num(pm.get('頭数'))
     if prize and target and n and n>1: classes.append(clip(100*(n-rank(ph))/(n-1)+10*math.log(prize/target)))
    if z: ratings['sp']=round(avg(z),2)
    if same: ratings['time']=round(avg(same),2)
+   elif z: ratings['time']=round(avg(z),2); proxy['time']='他条件の標準化時計（代理）'
    if classes: ratings['klass']=round(avg(classes),2)
-   if len(earlier)>=3:
+   if len(earlier)>=2:
     ef=r['bias_info']['effects']; gate=num(src.get('枠番')); terms=[ef[x] for x in [h.get('style'), 'inner' if gate and gate<=4 else 'outer' if gate else None] if x in ef]
-    if terms: ratings['bias']=clip(50+100*avg(terms))
+    if terms: ratings['bias']=clip(50+100*avg(terms)); proxy['bias']='当日の先行終了レース・縮小推定'
+   if 'bias' not in ratings: details['biasUnavailable']='同馬場の先行終了レース不足、または脚質・枠情報不足'
   r['coverage']=round(avg([sum(w for k,w in W.items() if val(h['ratings'].get(k)))/100 for h in r['horses']]),3)
   r['condition_coverage']=round(avg([sum(w for k,w in C.items() if val(h['condition'].get(k)))/100 for h in r['horses']]),3)
  return races
