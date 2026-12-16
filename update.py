@@ -76,18 +76,25 @@ def build(current,history,now):
         g['horses'].append(dict(no=int(h['馬番']),name=h['馬名'],ratings=ratings,condition=condition,cancelled=bool(re.search('取消|除外',h.get('着順',''))),details=dict(weight=bw,change=num(h.get('馬体重増減')),rest=rest,priorRuns=len(recent))))
     return [g for g in groups.values() if len(g['horses'])>=3]
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--daily-zip'); p.add_argument('--history-zip',action='append',default=[]); p.add_argument('--history-dir',default='.race-cache'); p.add_argument('--months',type=int,default=3); p.add_argument('--out',default='data/races.json'); p.add_argument('--state',default='.phase6-state/ledger.json'); a=p.parse_args(); now=datetime.now(TZ)
+    p=argparse.ArgumentParser(); p.add_argument('--daily-zip'); p.add_argument('--history-zip',action='append',default=[]); p.add_argument('--history-dir',default='.race-cache'); p.add_argument('--months',type=int,default=12); p.add_argument('--out',default='data/races.json'); p.add_argument('--state',default='.phase6-state/ledger.json'); a=p.parse_args(); now=datetime.now(TZ)
     if not a.daily_zip and os.getenv('NAR_USE_AUTHORIZED')!='yes': raise SystemExit('Set NAR_USE_AUTHORIZED=yes only after confirming automated access and intended data use are permitted.')
     raw_daily=Path(a.daily_zip).read_bytes() if a.daily_zip else fetch({'type':'daily'}); current=read(raw_daily); dates={x['競走年月日'] for x in current[1]}
     if not a.daily_zip and dates!={now.strftime('%Y%m%d')}: raise ValueError('Daily ZIP date mismatch')
     history=[read(Path(x).read_bytes()) for x in a.history_zip]
     if not a.daily_zip:
         cache=Path(a.history_dir); cache.mkdir(parents=True,exist_ok=True); month=now.replace(day=1)
+        downloads=0
         for i in range(a.months):
             stamp=month.strftime('%Y%m'); path=cache/(stamp+('-'+now.strftime('%Y%m%d') if i==0 else '')+'.zip')
             if not path.exists():
-                print('Fetching history',stamp,flush=True); time.sleep(125); raw=fetch({'type':'monthly','k_year':month.year,'k_month':month.month}); read(raw); path.write_bytes(raw)
-            history.append(read(path.read_bytes())); month=(month-timedelta(days=1)).replace(day=1)
+                if downloads>=2:
+                    month=(month-timedelta(days=1)).replace(day=1); continue
+                downloads+=1
+                try:
+                    print('Fetching history',stamp,flush=True); time.sleep(125); raw=fetch({'type':'monthly','k_year':month.year,'k_month':month.month}); read(raw); path.write_bytes(raw)
+                except (OSError, ValueError, zipfile.BadZipFile) as e:
+                    print('History unavailable',stamp,type(e).__name__,flush=True); month=(month-timedelta(days=1)).replace(day=1); continue
+            history.append(read(path.read_bytes())); print('History loaded',stamp,flush=True); month=(month-timedelta(days=1)).replace(day=1)
     data=build(current,history+[current],now)
     if not data: raise ValueError('No races; existing output preserved')
     from phase6 import process

@@ -147,7 +147,12 @@ def payouts(raw):
  return out
 
 def process(races,current,history,now,raw,history_dir,state_path):
- enhance(races,current,history,now); path=Path(state_path); path.parent.mkdir(parents=True,exist_ok=True); state=json.loads(path.read_text()) if path.exists() else {'forecasts':{},'outcomes':{}}; ledger=state['forecasts']; outcomes=state['outcomes']; outcomes.update(payouts(raw))
+ enhance(races,current,history,now)
+ from observations import merge
+ merge(races,now)
+ for r in races:
+  r['condition_coverage']=round(avg([sum(w for k,w in C.items() if val(h['condition'].get(k)))/100 for h in r['horses']]),3)
+ path=Path(state_path); path.parent.mkdir(parents=True,exist_ok=True); state=json.loads(path.read_text()) if path.exists() else {'forecasts':{},'outcomes':{}}; ledger=state['forecasts']; outcomes=state['outcomes']; outcomes.update(payouts(raw))
  from update import key,rank,build
  # Preserve actual starter list across dates; omit incomplete or tied results from virtual returns.
  actual=defaultdict(list)
