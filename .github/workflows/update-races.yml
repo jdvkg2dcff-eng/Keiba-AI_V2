@@ -32,9 +32,14 @@ jobs:
           key: phase6-ledger-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: phase6-ledger-
       - run: pip install numpy==2.2.6
+
+      - name: Prepare video AI observations
+        run: python -u video_bridge.py
+
       - run: python -u update.py
         env:
           NAR_USE_AUTHORIZED: ${{ vars.NAR_USE_AUTHORIZED }}
+          CONDITION_FEED_FILE: video_ai/condition_feed.json
       - uses: actions/cache/save@v4
         with:
           path: .phase6-state
