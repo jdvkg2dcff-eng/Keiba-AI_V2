@@ -1,0 +1,8 @@
+{
+  "updated_at": "2026-12-17T08:41:44.253347+09:00",
+  "file": "observations.json",
+  "sha256": "41525bf487d4668f11b2e6ecf246810bbf97a180b02ffc62291a5f09e1be96d2",
+  "validated_count": 0,
+  "live_connected": false,
+  "status": "awaiting_validated_data"
+}
