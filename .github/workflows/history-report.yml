@@ -1,0 +1,40 @@
+name: Historical accuracy report
+on:
+  workflow_dispatch:
+    inputs:
+      race_date:
+        description: 'Race date (JST YYYY-MM-DD)'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .phase6-state
+          key: history-read-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: phase6-ledger-
+      - name: Calculate from saved predictions
+        env:
+          REPORT_DATE: ${{ inputs.race_date }}
+        run: |
+          set -e
+          test -s .phase6-state/ledger.json || { echo 'Forecast ledger not found'; exit 1; }
+          mkdir -p historical-report
+          printf '[]' > historical-report/known-races.json
+          python -u daily_report.py --date "$REPORT_DATE" --races historical-report/known-races.json > historical-report/report.txt
+          cat historical-report/report.txt
+          cp "data/daily-reports/$REPORT_DATE.json" historical-report/report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-report
+          path: historical-report/report.*
+          retention-days: 7
