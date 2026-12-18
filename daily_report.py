@@ -1,0 +1,164 @@
+"""KeibaAI: daily pre-race predictions vs official payout ledger."""
+import argparse
+import json
+import math
+import os
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+from zoneinfo import ZoneInfo
+
+JST = ZoneInfo("Asia/Tokyo")
+KINDS = {"win": "単勝（本命1頭）", "pair": "馬連（50%以上）", "wide": "ワイド（70%以上）"}
+
+def stamp(value):
+    d = datetime.fromisoformat(value)
+    if d.tzinfo is None:
+        raise ValueError("timestamp has no timezone")
+    return d
+
+def probability(p):
+    return isinstance(p, (int, float)) and not isinstance(p, bool) and math.isfinite(p) and 0 <= p <= 1
+
+def pair_key(s):
+    parts = str(s).split("-")
+    if len(parts) != 2 or not all(p.isdigit() and int(p)>0 for p in parts):
+        raise ValueError("bad pair")
+    a,b = sorted(map(int,parts))
+    if a == b:
+        raise ValueError("duplicate horse")
+    return f"{a}-{b}"
+
+def empty():
+    return {"n":0, "hit":0, "stake":0, "return":0, "races":0, "hit_races":0}
+
+def collect(state, races, day):
+    keys = {f"{r['date']}|{r['venue']}|{int(r['race'])}" for r in races if r.get("date") == day}
+    rows = []
+    skipped = defaultdict(int)
+    for k,f in sorted(state["forecasts"].items()):
+        if not k.startswith(day+"|"):
+            continue
+        keys.add(k)
+        try:
+            if not stamp(f["at"]) < stamp(f["start"]):
+                skipped["発走前保存なし"] += 1
+                continue
+            win = f["win"]
+            if not win or not all(str(n).isdigit() and int(n)>0 and probability(p) for n,p in win.items()) or abs(sum(win.values())-1)>0.005:
+                raise ValueError("invalid win")
+            # Only official payout rows with verified final starters are eligible.
+            outcome = state["outcomes"].get(k, {})
+            active = {int(n) for n in f.get("final_active", [])}
+            winners = [x.split(":")[1] for x in outcome if x.startswith("win:")]
+            if len(active)<3 or len(winners)!=1 or int(winners[0]) not in active:
+                skipped["結果未確定・出走馬未確認・同着等"] += 1
+                continue
+            top = max(win, key=win.get)
+            choices = {"win":[str(top)], "pair":[], "wide":[]}
+            for kind, limit in (("pair",.5),("wide",.7)):
+                choices[kind] = sorted({pair_key(x["pair"]) for x in f[kind] if probability(x["p"]) and x["p"]>=limit})
+            scored = {}
+            for kind, tickets in choices.items():
+                # An absent payout category is unknown, not a miss.
+                settled = {q.split(":",1)[1]:p for q,p in outcome.items()
+                           if q.startswith(kind+":") and isinstance(p,int) and p>0}
+                if not settled:
+                    continue
+                valid = [t for t in tickets if all(int(n) in active for n in t.split("-"))]
+                if valid:
+                    amounts = [settled.get(t,0) for t in valid]
+                    scored[kind] = (len(valid), sum(p>0 for p in amounts), sum(amounts))
+            rows.append((k, scored))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            skipped["予測・結果形式不正"] += 1
+    def aggregate(selected):
+        res = {k:empty() for k in KINDS}
+        for _, scored in selected:
+            for kind,(n,h,ret) in scored.items():
+                d=res[kind]
+                d["n"]+=n; d["hit"]+=h; d["stake"]+=100*n; d["return"]+=ret
+                d["races"]+=1; d["hit_races"]+=int(h>0)
+        return res
+    venues=sorted({k.split("|")[1] for k in keys})
+    return {"date":day,"total_races":len(keys),"saved":sum(k.startswith(day+"|") for k in state["forecasts"]),
+            "settled":len(rows),"skipped":dict(skipped),"stats":aggregate(rows),
+            "venues":{v:aggregate([(k,s) for k,s in rows if k.split("|")[1]==v]) for v in venues}}
+
+def pct(a,b):
+    return f"{100*a/b:.1f}%" if b else "対象なし"
+
+def format_report(r):
+    lines=[f"【KeibaAI V2｜{r['date']} 日別成績】",
+           f"当日掲載・保存 {r['total_races']}R / 予想保存 {r['saved']}R / 結果照合 {r['settled']}R",
+           "発走前の最終保存予想のみ・仮想購入各100円"]
+    for k,l in KINDS.items():
+        d=r["stats"][k]
+        lines += [f"■ {l}：{d['hit']}/{d['n']}点 的中率 {pct(d['hit'],d['n'])}",
+                  f"  レース的中 {d['hit_races']}/{d['races']}R｜仮想回収率 {pct(d['return'],d['stake'])}｜収支 {d['return']-d['stake']:+,}円"]
+    lines += ["■ 競馬場別（単勝本命）"]
+    for v,s in r["venues"].items():
+        d=s["win"]
+        lines.append(f"{v}：{d['hit']}/{d['n']}R（{pct(d['hit'],d['n'])}）")
+    if not r["venues"]:
+        lines.append("掲載レースなし（休催・取得失敗の区別は未確認）")
+    lines.append(f"未保存 {max(0,r['total_races']-r['saved'])}R / 照合除外・未確定 {r['saved']-r['settled']}R")
+    if r["settled"] < r["total_races"]:
+        lines.append("未照合レースあり：暫定集計")
+    lines.append("取消馬を含む券・未確認結果は除外。実購入の収支ではありません。")
+    return "\n".join(lines)
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--state",default=".phase6-state/ledger.json")
+    p.add_argument("--races",default="data/races.json")
+    p.add_argument("--send",action="store_true")
+    p.add_argument("--date")
+    a=p.parse_args()
+    now=datetime.now(JST)
+    day=a.date or now.date().isoformat()
+    datetime.strptime(day,"%Y-%m-%d")
+    state_path=Path(a.state)
+    state=json.loads(state_path.read_text(encoding="utf-8"))
+    races=json.loads(Path(a.races).read_text(encoding="utf-8"))
+    report=collect(state,races,day)
+    report_text=format_report(report)
+    print(report_text)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as fp:
+            fp.write("### 日別成績\n\n"+report_text.replace("\n","  \n")+"\n")
+    out=Path("data/daily-reports")/(day+".json")
+    out.parent.mkdir(parents=True,exist_ok=True)
+    out.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    if not a.send:
+        return
+    if day != now.date().isoformat() or now.hour < 22:
+        print("通知は当日22時以降のみ。")
+        return
+    marker=state_path.parent/"daily-report-sent"/(day+".json")
+    if marker.exists():
+        print("当日分は通知済み")
+        return
+    webhook=os.environ.get("DISCORD_WEBHOOK_URL","").strip()
+    if not webhook.startswith(("https://discord.com/api/webhooks/","https://discordapp.com/api/webhooks/")):
+        raise SystemExit("DISCORD_WEBHOOK_URL が未設定または不正")
+    content=format_report(report)
+    if len(content)>1950:
+        content=content[:1900]+"\n（競馬場別表示の一部を省略）"
+    body=json.dumps({"content":content,"allowed_mentions":{"parse":[]}},ensure_ascii=False).encode()
+    req=Request(webhook,data=body,headers={"Content-Type":"application/json","User-Agent":"KeibaAI-daily-report"},method="POST")
+    try:
+        with urlopen(req,timeout=30) as res:
+            if not 200<=res.status<300:
+                raise RuntimeError("notification rejected")
+    except (HTTPError,URLError,TimeoutError) as e:
+        # Never expose the secret URL in logs.
+        raise SystemExit(f"Discord通知失敗: {type(e).__name__}") from None
+    marker.parent.mkdir(parents=True,exist_ok=True)
+    marker.write_text(json.dumps({"sent_at":now.isoformat()}),encoding="utf-8")
+    print("Discord通知完了")
+
+if __name__=="__main__":
+    main()

@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '*/10 0-12 * * *'
+    - cron: '17 13 * * *'
 permissions:
   contents: read
 concurrency:
@@ -40,6 +41,12 @@ jobs:
         env:
           NAR_USE_AUTHORIZED: ${{ vars.NAR_USE_AUTHORIZED }}
           CONDITION_FEED_FILE: video_ai/condition_feed.json
+      - name: Daily accuracy report (JST)
+        if: ${{ success() }}
+        continue-on-error: true
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python -u daily_report.py --send
       - uses: actions/cache/save@v4
         with:
           path: .phase6-state
