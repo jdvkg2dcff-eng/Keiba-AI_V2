@@ -118,7 +118,7 @@ def enhance(races,current,history,now):
 def simulate(r,scale=1.,n=500000,seed=1):
  hs=[h for h in r['horses'] if not h.get('cancelled')]; m=len(hs)
  if m<3:return None
- w={k:v for k,v in W.items() if k!='weight'}; scores=np.array([weighted(h['ratings'],w)+.12*(weighted({**h['condition'],'body':h['condition'].get('body',h['ratings'].get('weight'))},C)-50) for h in hs]); noise=np.array([9+.45*sum(not val(h['ratings'].get(k)) for k in W)+.25*sum(not val(h['condition'].get(k)) for k in C) for h in hs])*scale
+ w=(r.get('_adaptive_weights') or {k:v for k,v in W.items() if k!='weight'}); scores=np.array([weighted(h['ratings'],w)+.12*(weighted({**h['condition'],'body':h['condition'].get('body',h['ratings'].get('weight'))},C)-50) for h in hs]); noise=np.array([9+.45*sum(not val(h['ratings'].get(k)) for k in W)+.25*sum(not val(h['condition'].get(k)) for k in C) for h in hs])*scale
  styles=np.array([(-3 if h.get('style')=='front' else 3 if h.get('style')=='close' else 0) for h in hs]); rng=np.random.default_rng(seed); wins=np.zeros(m,dtype=np.int64); pairs=np.zeros((m,m),dtype=np.int64); wide=pairs.copy()
  for i in range(0,n,20000):
   b=min(n-i,20000); high=rng.random(b)<(.65 if sum(styles<0)>=3 else .25); slow=(~high)&(rng.random(b)<.3); v=scores+rng.normal(size=(b,m))*noise+(high.astype(int)-slow.astype(int))[:,None]*styles
@@ -226,3 +226,7 @@ def process(races,current,history,now,raw,history_dir,state_path):
  replay_stats={'n':len(replay),'brier':avg([x['brier'] for x in replay.values()]),'uniform_brier':avg([x['uniform_brier'] for x in replay.values()]),'top1':avg([int(x['hit']) for x in replay.values()]),'trials':50000,'note':'過去日付のみの再構成。確定出走馬・当日馬場と馬体重を使用、発走前保存ではない。'}
  summary={'updated_at':now.isoformat(),'settled':len(settled),'brier':avg(brier),'stats':stats,'scale':scale,'validation':validation,'forecast_count':len(ledger),'replay':replay_stats,'note':'発走前に保存した予測のみ。仮想各100円、取消・同着等は完全対応未検証。S/Aは検証条件を満たした場合のみ。信頼度は的中保証ではない。'}
  state['outcomes']={k:v for k,v in outcomes.items() if k in ledger}; tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(state,ensure_ascii=False,allow_nan=False));tmp.replace(path); return summary
+
+# KeibaAI adaptive learning integration v1
+from adaptive_learning import wrap_process as _wrap_adaptive_process
+process = _wrap_adaptive_process(process, simulate)

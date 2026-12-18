@@ -108,6 +108,11 @@ def format_report(r):
     if r["settled"] < r["total_races"]:
         lines.append("未照合レースあり：暫定集計")
     lines.append("取消馬を含む券・未確認結果は除外。実購入の収支ではありません。")
+    learning=r.get("adaptive_learning")
+    if learning:
+        lines.append("■ 自動学習：保存 "+str(learning.get("saved_snapshots",0))+"R / 照合 "+str(learning.get("settled_snapshots",0))+"R")
+        lines.append("  全体 "+str(learning.get("global_validation",{}).get("status",learning.get("status","未確認")))+" / 専用モデル "+str(len(learning.get("venues",{})))+"場")
+        lines.append("  WAIT=蓄積中 / ADOPT=採用 / KEEP=継続 / BASELINE=基本モデル")
     return "\n".join(lines)
 
 def main():
@@ -124,6 +129,13 @@ def main():
     state=json.loads(state_path.read_text(encoding="utf-8"))
     races=json.loads(Path(a.races).read_text(encoding="utf-8"))
     report=collect(state,races,day)
+    # Adaptive learning daily status v1
+    try:
+        latest=json.loads(Path("data/stats.json").read_text(encoding="utf-8"))
+        if latest.get("updated_at","")[:10]==day and "adaptive_learning" in latest:
+            report["adaptive_learning"]=latest["adaptive_learning"]
+    except (OSError,ValueError,TypeError):
+        pass
     report_text=format_report(report)
     print(report_text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
