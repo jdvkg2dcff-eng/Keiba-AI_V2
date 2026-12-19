@@ -1,0 +1,38 @@
+
+name: Feature Ablation Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Restore historical data
+        uses: actions/cache/restore@v4
+        with:
+          path: .race-cache
+          key: nar-history-ablation-${{ github.run_id }}
+          restore-keys: |
+            nar-history-
+
+      - name: Feature ablation
+        run: |
+          python -u KeibaAI_feature_ablation.py --history-dir .race-cache --select-days 60 --test-days 60
+
+      - name: Save validation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: feature-ablation
+          path: feature_ablation.json
