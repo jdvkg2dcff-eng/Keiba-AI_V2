@@ -1,0 +1,43 @@
+name: Check race data freshness
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '3-58/15 0-12 * * *'
+permissions:
+  contents: read
+  actions: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check published race data
+        id: check
+        run: python -u check_data_freshness.py
+      - name: Recover missed update
+        if: steps.check.outputs.stale == 'true'
+        continue-on-error: true
+        env:
+          RECOVERY_TOKEN: ${{ github.token }}
+          RECOVERY_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python -u check_data_freshness.py --recover
+      - uses: actions/cache/restore@v4
+        if: steps.check.outputs.stale == 'true'
+        id: notified
+        with:
+          path: .freshness-alert
+          key: keiba-freshness-alert-${{ steps.check.outputs.hour }}
+      - name: Send stale-data notification
+        if: steps.check.outputs.stale == 'true' && steps.notified.outputs.cache-hit != 'true'
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python -u check_data_freshness.py --notify
+      - uses: actions/cache/save@v4
+        if: steps.check.outputs.stale == 'true' && steps.notified.outputs.cache-hit != 'true'
+        with:
+          path: .freshness-alert
+          key: keiba-freshness-alert-${{ steps.check.outputs.hour }}

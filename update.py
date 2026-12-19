@@ -75,10 +75,50 @@ def build(current,history,now):
         rest=(datetime.strptime(d,'%Y%m%d')-datetime.strptime(recent[0][0],'%Y%m%d')).days if recent else None
         g['horses'].append(dict(no=int(h['馬番']),name=h['馬名'],ratings=ratings,condition=condition,cancelled=bool(re.search('取消|除外',h.get('着順',''))),details=dict(weight=bw,change=num(h.get('馬体重増減')),rest=rest,priorRuns=len(recent))))
     return [g for g in groups.values() if len(g['horses'])>=3]
+
+# KeibaAI verified daily download retry v1
+def fetch_daily_verified(now):
+    import time
+    import urllib.error
+    import zipfile
+    from datetime import datetime, timezone
+    from email.utils import parsedate_to_datetime
+    wanted=now.strftime('%Y%m%d')
+    for attempt in range(3):
+        try:
+            raw=fetch({'type':'daily'})
+            _, races=read(raw)
+            dates={x['競走年月日'] for x in races}
+            if dates!={wanted}:
+                raise ValueError('Daily ZIP date mismatch')
+            print('Daily ZIP verified:',wanted,flush=True)
+            return raw
+        except urllib.error.HTTPError as e:
+            if e.code not in (408,429,500,502,503,504) or attempt==2:
+                raise
+            delay=max(30*(attempt+1),60 if e.code==429 else 0)
+            ra=e.headers.get('Retry-After') if e.headers else None
+            if ra:
+                try:
+                    wait=float(ra) if ra.isdigit() else (parsedate_to_datetime(ra)-datetime.now(timezone.utc)).total_seconds()
+                    delay=max(delay,wait)
+                except (ValueError,TypeError,OverflowError):
+                    pass
+            if delay>120:
+                raise RuntimeError('Source requests a longer backoff; retry on a later workflow') from None
+            print('Daily ZIP retry:',e.code,'after',round(delay),'seconds',flush=True)
+        except (urllib.error.URLError,TimeoutError,ConnectionError,ValueError,zipfile.BadZipFile) as e:
+            if attempt==2:
+                raise
+            delay=30*(attempt+1)
+            print('Daily ZIP retry:',type(e).__name__,'after',delay,'seconds',flush=True)
+        time.sleep(delay)
+    raise RuntimeError('Daily download unavailable')
+
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--daily-zip'); p.add_argument('--history-zip',action='append',default=[]); p.add_argument('--history-dir',default='.race-cache'); p.add_argument('--months',type=int,default=12); p.add_argument('--out',default='data/races.json'); p.add_argument('--state',default='.phase6-state/ledger.json'); a=p.parse_args(); now=datetime.now(TZ)
     if not a.daily_zip and os.getenv('NAR_USE_AUTHORIZED')!='yes': raise SystemExit('Set NAR_USE_AUTHORIZED=yes only after confirming automated access and intended data use are permitted.')
-    raw_daily=Path(a.daily_zip).read_bytes() if a.daily_zip else fetch({'type':'daily'}); current=read(raw_daily); dates={x['競走年月日'] for x in current[1]}
+    raw_daily=Path(a.daily_zip).read_bytes() if a.daily_zip else fetch_daily_verified(now); current=read(raw_daily); dates={x['競走年月日'] for x in current[1]}
     if not a.daily_zip and dates!={now.strftime('%Y%m%d')}: raise ValueError('Daily ZIP date mismatch')
     history=[read(Path(x).read_bytes()) for x in a.history_zip]
     if not a.daily_zip:

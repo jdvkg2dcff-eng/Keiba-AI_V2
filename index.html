@@ -391,4 +391,62 @@ document.addEventListener(
     }
 );
 
-</script></html>
+</script>
+<script>
+// KeibaAI freshness + reconnect v1
+(function(){
+  const IDENT='keiba-freshness-warning';
+  function button(){
+    return Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='最新データ取得');
+  }
+  function panel(){
+    let e=document.getElementById(IDENT), b=button();
+    if(!e&&b){
+      e=document.createElement('div'); e.id=IDENT; e.setAttribute('role','status');
+      e.style.cssText='display:block;margin:10px 0;padding:10px 12px;border-radius:8px;font-size:14px;line-height:1.5;white-space:normal';
+      b.insertAdjacentElement('afterend',e);
+    }
+    return e;
+  }
+  function jstDay(){
+    return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  }
+  function status(){
+    const e=panel(); if(!e)return;
+    let r=null; try{if(typeof current==='function')r=current()}catch(_){}
+    let msg='',warn=false;
+    if(!navigator.onLine){msg='オフライン：通信復帰後に最新情報を確認します。';warn=true;}
+    else if(r&&r.date&&r.date!==jstDay()){msg='過去日データを表示中。日付欄で当日データの有無を確認してください。';warn=true;}
+    else if(r&&r.updated_at){
+      let age=Math.max(0,Math.floor((Date.now()-Date.parse(r.updated_at))/60000));
+      if(!Number.isFinite(age)){msg='公開データの更新時刻を確認できません。';warn=true;}
+      else if(age>=15){msg='⚠ 公開データは約'+age+'分前のものです。取得処理・公開反映の遅延や、元データ未更新の可能性があります。';warn=true;}
+      else{msg='公開データの更新：約'+age+'分前';}
+    }else{msg='公開データの更新時刻は未確認です。';warn=true;}
+    e.textContent=msg; e.style.background=warn?'#513a17':'#23394a';
+    e.style.color=warn?'#ffe1a3':'#dce8f3';
+  }
+  let last=0,timer;
+  function resume(){
+    clearTimeout(timer);
+    timer=setTimeout(()=>{
+      status();
+      if(!navigator.onLine||document.visibilityState!=='visible'||Date.now()-last<15000)return;
+      try{
+        if(typeof worker!=='undefined'&&worker)return;
+        if(typeof csvCache!=='undefined'&&csvCache.size)return;
+      }catch(_){}
+      let checks=Array.from(document.querySelectorAll('input[type="checkbox"]'));
+      let live=checks.find(c=>(c.closest('label')?.textContent||'').includes('最新情報')||(c.parentElement?.textContent||'').includes('30秒'));
+      if(live&&!live.checked)return;
+      // Only invoke the existing refresh button; no new endpoint or selection reset.
+      const b=button(); if(b&&!b.disabled){last=Date.now();b.click();}
+    },1500);
+  }
+  addEventListener('online',resume);addEventListener('offline',status);
+  addEventListener('pageshow',e=>{if(e.persisted)resume()});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')resume()});
+  document.addEventListener('change',()=>setTimeout(status,20));
+  status();setInterval(status,15000);
+})();
+</script>
+</html>

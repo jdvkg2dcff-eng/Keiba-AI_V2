@@ -2,7 +2,7 @@ name: Update race data
 on:
   workflow_dispatch:
   schedule:
-    - cron: '*/10 0-12 * * *'
+    - cron: '3-58/5 0-12 * * *'
     - cron: '17 13 * * *'
 permissions:
   contents: read
