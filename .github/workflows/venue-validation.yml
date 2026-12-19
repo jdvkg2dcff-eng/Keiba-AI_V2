@@ -1,0 +1,38 @@
+
+name: Venue Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Restore historical data
+        uses: actions/cache/restore@v4
+        with:
+          path: .race-cache
+          key: nar-history-validation-${{ github.run_id }}
+          restore-keys: |
+            nar-history-
+
+      - name: Run validation
+        run: |
+          python -u KeibaAI_venue_validation.py --history-dir .race-cache --days 14
+
+      - name: Save validation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: venue-validation
+          path: venue_validation.json
