@@ -449,4 +449,111 @@ document.addEventListener(
   status();setInterval(status,15000);
 })();
 </script>
+
+<script>
+// KeibaAI uncertainty panel v1 — based solely on model win distribution.
+(function () {
+  'use strict';
+  const clamp = x => Math.max(0, Math.min(1, x));
+  const fmt = x => (100*x).toFixed(1)+'%';
+  function uncertainty(r) {
+    const a=r?.analysis, win=a?.win;
+    if (!win || typeof win!=='object'||!Array.isArray(r.horses)) return null;
+    const active=r.horses.filter(h=>!h.cancelled).map(h=>String(h.no));
+    const n=active.length;
+    if(n<3||Object.keys(win).length!==n||new Set(active).size!==n||!active.every(k=>typeof win[k]==='number'&&Number.isFinite(win[k])&&win[k]>=0&&win[k]<=1)) return null;
+    const sum=active.reduce((s,k)=>s+win[k],0);
+    if(Math.abs(sum-1)>.02||sum<=0)return null;
+    const p=active.map(k=>({k,p:win[k]/sum})).sort((a,b)=>b.p-a.p);
+    const entropy=clamp(-p.reduce((s,v)=>s+(v.p>0?v.p*Math.log(v.p):0),0)/Math.log(n));
+    const outside=clamp(1-p.slice(0,3).reduce((s,v)=>s+v.p,0));
+    const gap=p[0].p-p[1].p;
+    const terms=[[entropy,.35],[clamp((1-p[0].p)/(1-1/n)),.30],[1-gap,.15]];
+    if(n>3)terms.push([clamp(outside/(1-3/n)),.20]);
+    const score=Math.round(100*terms.reduce((s,[v,w])=>s+v*w,0)/terms.reduce((s,[,w])=>s+w,0));
+    const cov=typeof r.coverage==='number'?r.coverage:a.coverage;
+    const coverage=Number.isFinite(cov)&&cov>=0&&cov<=1?cov:null;
+    const reliable=coverage!==null&&coverage>=.8;
+    const level=score>=80?'大混戦':score>=65?'混戦':score>=50?'やや混戦':'上位集中';
+    return {score,level,coverage,reliable,p1:p[0].p,gap,outside,top:p[0].k,n,entropy};
+  }
+  function jstDay(){
+    const d=new Date(Date.now()+9*3600000); return d.toISOString().slice(0,10);
+  }
+  function start(r){
+    const t=String(r.time??'').trim().replace(':','');
+    const m=t.match(/^(\d{1,2})(\d{2})$/);
+    if(!m||+m[1]>23||+m[2]>59||!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date)))return NaN;
+    return Date.parse(r.date+'T'+m[1].padStart(2,'0')+':'+m[2]+':00+09:00');
+  }
+  function make(tag,text,cls){
+    const e=document.createElement(tag); if(text!==undefined)e.textContent=text; if(cls)e.className=cls;return e;
+  }
+  function openRace(r){
+    const dt=document.getElementById('date'),venue=document.getElementById('venue'),race=document.getElementById('race');
+    if(!dt||!venue||!race)return;
+    if(dt.value!==String(r.date)){dt.value=String(r.date);dt.dispatchEvent(new Event('change',{bubbles:true}));}
+    if(venue.value!==String(r.venue)){venue.value=String(r.venue);venue.dispatchEvent(new Event('change',{bubbles:true}));}
+    if(race.value!==String(r.race)){race.value=String(r.race);race.dispatchEvent(new Event('change',{bubbles:true}));}
+    document.getElementById('raceMeta')?.scrollIntoView({behavior:'smooth',block:'center'});
+  }
+  const color={大混戦:'#ff8b8b',混戦:'#ffcf85',やや混戦:'#e0df9a',上位集中:'#7ee2c4'};
+  let host,selected,rows,summary,filter,last='';
+  function build(){
+    if(host)return true;
+    const anchor=document.getElementById('p6meta')?.closest('section');
+    if(!anchor)return false;
+    host=make('section');host.id='keiba-uncertainty';
+    const style=make('style');style.textContent='#keiba-uncertainty .ku-card{background:#243548;border:1px solid #3c5064;border-radius:9px;padding:12px;margin:8px 0}#keiba-uncertainty .ku-line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}#keiba-uncertainty .ku-sub{color:#b7c9dc;font-size:13px;line-height:1.6;margin-top:6px}#keiba-uncertainty .ku-badge{font-size:15px;font-weight:bold;padding:3px 8px;border-radius:5px;border:1px solid currentColor}#keiba-uncertainty button{font-size:13px;margin-top:8px}';
+    host.append(style,make('h2','混戦・波乱傾向'));
+    host.append(make('small','自動予測の勝率分布から算出。オッズ不使用。指数は実際の波乱確率・高配当確率ではありません。'));
+    selected=make('div',undefined,'ku-card');host.append(selected);
+    const line=make('div',undefined,'ku-line');line.append(make('h3','未発走レース一覧'));
+    filter=make('select');filter.setAttribute('aria-label','混戦レース絞り込み');
+    for(const [v,t] of [['high','混戦以上'],['all','全レース']]){const o=make('option',t);o.value=v;filter.append(o);}
+    filter.addEventListener('change',()=>{last='';render()});line.append(filter);host.append(line);
+    summary=make('small');rows=make('div');host.append(summary,rows);
+    anchor.insertAdjacentElement('afterend',host);return true;
+  }
+  function badge(x){
+    const b=make('span',x.reliable?x.level+' '+x.score+'/100':'欠損あり・参考 '+x.score+'/100','ku-badge');
+    b.style.color=x.reliable?color[x.level]:'#b7c9dc';return b;
+  }
+  function metrics(x){
+    return make('div','モデル1位勝率 '+fmt(x.p1)+' ／ 1・2位差 '+(100*x.gap).toFixed(1)+'pt ／ 上位3頭外の勝率 '+fmt(x.outside)+' ／ 能力充足率 '+(x.coverage===null?'不明':fmt(x.coverage)),'ku-sub');
+  }
+  function render(){
+    if(!build())return;
+    let data=[],r=null;
+    try{if(typeof races!=='undefined'&&Array.isArray(races))data=races;if(typeof current==='function')r=current()}catch(_){}
+    const date=r?.date||jstDay(), now=Date.now();
+    const sel=r?uncertainty(r):null;
+    const pending=data.filter(x=>x.date===date&&!x.completed&&start(x)>now);
+    const items=pending.map(r=>({r,x:uncertainty(r)})).sort((a,b)=>
+      Number(!!b.x?.reliable)-Number(!!a.x?.reliable)||(b.x?.score??-1)-(a.x?.score??-1)||start(a.r)-start(b.r));
+    const high=items.filter(o=>o.x?.reliable&&o.x.score>=65);
+    const list=filter.value==='all'?items:high;
+    const sig=JSON.stringify([date,r?.venue,r?.race,r?.completed,sel,filter.value,items.map(o=>[o.r.venue,o.r.race,o.r.time,o.x])]);
+    if(sig===last)return;last=sig;
+    selected.replaceChildren();
+    selected.append(make('div',r?('選択中：'+r.venue+' '+r.race+'R'):'選択中のレースなし'));
+    if(sel){selected.append(badge(sel),metrics(sel));if(r.completed||start(r)<=now)selected.append(make('div','終了レースの保存予想・参考表示','ku-sub'))}
+    else selected.append(make('div','自動予測未取得・判定できません','ku-sub'));
+    const unknown=items.filter(o=>!o.x?.reliable).length;
+    summary.textContent=date+'｜未発走 '+items.length+'R ／ 混戦以上 '+high.length+'R ／ 未判定・欠損 '+unknown+'R';
+    rows.replaceChildren();
+    if(!list.length)rows.append(make('div','条件に該当する未発走レースはありません。','ku-sub'));
+    for(const {r,x} of list){
+      const card=make('div',undefined,'ku-card'),top=make('div',undefined,'ku-line');
+      top.append(make('strong',r.venue+' '+r.race+'R'+(r.time?' / '+String(r.time):'')));
+      if(x)top.append(badge(x));else top.append(make('span','判定なし','ku-sub'));
+      card.append(top);
+      if(x)card.append(metrics(x));
+      const btn=make('button','レースを開く');btn.type='button';btn.addEventListener('click',()=>openRace(r));card.append(btn);rows.append(card);
+    }
+  }
+  render();setInterval(render,3000);document.addEventListener('change',()=>setTimeout(render,50));
+})();
+
+</script>
 </html>
