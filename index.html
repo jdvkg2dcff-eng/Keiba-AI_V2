@@ -556,4 +556,57 @@ document.addEventListener(
 })();
 
 </script>
+
+<script>
+// KeibaAI condition reference v1 — display only, never write proxy into video observations.
+(function(){
+  'use strict';
+  const valid=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100;
+  function reference(h){
+    const c=h?.condition||{}, r=h?.ratings||{}, inputs=[];
+    if(valid(c.body))inputs.push({label:'馬体状態評価',value:c.body,w:30});
+    else if(valid(r.weight))inputs.push({label:'馬体重評価（代替）',value:r.weight,w:30});
+    if(valid(c.rest))inputs.push({label:'休養評価',value:c.rest,w:20});
+    if(!inputs.length)return null;
+    const score=Math.round(inputs.reduce((s,x)=>s+x.value*x.w,0)/inputs.reduce((s,x)=>s+x.w,0));
+    return {score,inputs};
+  }
+  function render(){
+    const table=document.getElementById('horses');if(!table)return;
+    let race=null;try{if(typeof current==='function')race=current()}catch(_){}
+    if(!race||!Array.isArray(race.horses))return;
+    let legend=document.getElementById('keiba-condition-reference-legend');
+    if(!legend){
+      legend=document.createElement('small');legend.id='keiba-condition-reference-legend';
+      legend.style.cssText='display:block;margin:8px 0;color:#c1cdda;line-height:1.6';
+      legend.textContent='参考体調値（推定）は馬体状態／馬体重評価と休養評価の加重平均。映像評価ではなく、パドック・返し馬の共通参考値です。予想への二重加算を避けるため、入力欄と欠損数は変更していません。';
+      table.insertAdjacentElement('beforebegin',legend);
+    }
+    for(const input of table.querySelectorAll('input[data-k="c:paddock"],input[data-k="c:warmup"]')){
+      const i=Number(input.dataset.i),field=input.dataset.k.slice(2),h=race.horses[i];
+      if(!h)continue;
+      let hint=input.parentElement.querySelector('.keiba-condition-reference');
+      if(!hint){
+        hint=document.createElement('div');hint.className='keiba-condition-reference';
+        hint.style.cssText='font-size:11px;line-height:1.4;margin-top:3px;text-align:left;white-space:normal;max-width:145px;';
+        input.insertAdjacentElement('afterend',hint);
+      }
+      let text,color,title;
+      if(h.cancelled){text='取消';color='#aab9ca';title='取消馬は参考評価の対象外';}
+      else if(valid(h.condition?.[field])||input.value.trim()!==''){
+        text='登録評価';color='#7ee2c4';title='観察元・採点根拠は出走馬の観察情報を確認してください。';
+      }else{
+        const p=reference(h);
+        if(p){text='参考 '+p.score+'（推定）'+(p.inputs.length===1?'・1項目':'');color='#ffd38b';title='映像未取得。'+p.inputs.map(x=>x.label+': '+x.value).join(' / ');}
+        else{text='未取得（根拠不足）';color='#aab9ca';title='体調参考値を算出できるデータがありません。';}
+      }
+      if(hint.textContent!==text)hint.textContent=text;
+      if(hint.style.color!==color)hint.style.color=color;
+      if(hint.title!==title)hint.title=title;
+    }
+  }
+  render();setInterval(render,1500);document.addEventListener('change',()=>setTimeout(render,30));
+})();
+
+</script>
 </html>
