@@ -113,6 +113,14 @@ def format_report(r):
         lines.append("■ 自動学習：保存 "+str(learning.get("saved_snapshots",0))+"R / 照合 "+str(learning.get("settled_snapshots",0))+"R")
         lines.append("  全体 "+str(learning.get("global_validation",{}).get("status",learning.get("status","未確認")))+" / 専用モデル "+str(len(learning.get("venues",{})))+"場")
         lines.append("  WAIT=蓄積中 / ADOPT=採用 / KEEP=継続 / BASELINE=基本モデル")
+    review=r.get("ability_review",{})
+    if review.get("all"):
+        g=review["all"]; s=g.get("stats",{})
+        lines.append("■ 新能力査定："+str(g.get("status"))+" / 保存 "+str(g.get("saved",0))+"R / 照合 "+str(s.get("n",0))+"R")
+        if s.get("n"):
+            for label,kind in [("単勝","win"),("馬連","pair"),("ワイド","wide"),("三連複","trio")]:
+                lines.append("  "+label+"（最多確率1点） "+f"{100*s['base'][kind]:.1f}% → {100*s['candidate'][kind]:.1f}%")
+        lines.append("  専用候補 "+str(sum(k!="all" for k in review))+" / 採用 "+str(sum(v.get("status")=="ADOPT" for v in review.values())))
     return "\n".join(lines)
 
 def main():
@@ -129,6 +137,11 @@ def main():
     state=json.loads(state_path.read_text(encoding="utf-8"))
     races=json.loads(Path(a.races).read_text(encoding="utf-8"))
     report=collect(state,races,day)
+    # Ability review daily report
+    try:
+        stats=json.loads(Path("data/stats.json").read_text(encoding="utf-8"))
+        if stats.get("updated_at","")[:10]==day:report["ability_review"]=stats.get("ability_review",{})
+    except (OSError,ValueError,TypeError):pass
     # Adaptive learning daily status v1
     try:
         latest=json.loads(Path("data/stats.json").read_text(encoding="utf-8"))

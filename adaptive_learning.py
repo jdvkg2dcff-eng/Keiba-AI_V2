@@ -177,14 +177,26 @@ def wrap_process(original,simulate):
         ledger_path=Path(state_path)
         path=ledger_path.parent/"adaptive-learning-v1.json"
         today=now.date().isoformat()
-        state=None; model={}
+        state=None; model={}; review=None; baseline_by_race={}
         try:
             state=read_json(path,{"version":VERSION,"snapshots":{},"model":{}})
             if state["version"]!=VERSION: raise ValueError("unsupported state version")
             reconcile(state,read_json(ledger_path,{}))
             model=train(state,today,simulate)
+            # KeibaAI prospective ability review v1
+            try:
+                from ability_review import Review, key as review_key
+                review=Review(ledger_path.parent/"ability-review-v1.json",state,today)
+                review.reconcile(read_json(ledger_path,{}))
+                review.activate([r for r in races if not r.get("completed")])
+            except Exception as e:
+                review=None
+                print("ABILITY REVIEW WARNING: preparation",type(e).__name__,flush=True)
             for r in races:
                 weights=model.get("venues",{}).get(r["venue"],model.get("global"))
+                if review is not None:
+                    baseline_by_race[review_key(r)]=weights
+                    weights=review.choose(r,weights)
                 if weights is not None:
                     r["_adaptive_weights"]=weights
                 else:
@@ -205,6 +217,11 @@ def wrap_process(original,simulate):
                 # Only snapshot the actual forecast just written by this run, strictly pre-start.
                 if not r.get("completed") and f.get("at")==now.isoformat() and ts(f["at"])<ts(f["start"]):
                     state["snapshots"][key]=snapshot(r,f)
+                    if review is not None:
+                        try:
+                            review.capture(r,f,baseline_by_race.get(key),simulate)
+                        except Exception as e:
+                            print("ABILITY REVIEW WARNING: capture",type(e).__name__,flush=True)
                 r.pop("_adaptive_weights",None)
                 # Metadata represents the actual stored forecast, not today's model for historical rows.
                 s=state["snapshots"].get(key,{})
@@ -212,6 +229,11 @@ def wrap_process(original,simulate):
                     r["adaptive_weights"]=s["weights"]
             reconcile(state,ledger)
             write_json(path,state)
+            if review is not None:
+                try:
+                    result["ability_review"]=review.finish(ledger)
+                except Exception as e:
+                    print("ABILITY REVIEW WARNING: save",type(e).__name__,flush=True)
             result["adaptive_learning"]={**model,"saved_snapshots":len(state["snapshots"]),
                                          "settled_snapshots":sum("winner" in s for s in state["snapshots"].values())}
             print("ADAPTIVE",json.dumps({"saved":len(state["snapshots"]),"settled":result["adaptive_learning"]["settled_snapshots"],
