@@ -115,6 +115,8 @@ def enhance(races,current,history,now):
   r['condition_coverage']=round(avg([sum(w for k,w in C.items() if val(h['condition'].get(k)))/100 for h in r['horses']]),3)
  return races
 
+# KeibaAI section simulation raceflow-v1
+from raceflow import flow_times
 def simulate(r,scale=1.,n=500000,seed=1):
  hs=[h for h in r['horses'] if not h.get('cancelled')]; m=len(hs)
  if m<3:return None
@@ -124,7 +126,7 @@ def simulate(r,scale=1.,n=500000,seed=1):
  if visual:
   exact=np.zeros(m*m,dtype=np.int64); trio=np.zeros(m*m*m,dtype=np.int64); triple=trio.copy()
  for i in range(0,n,20000):
-  b=min(n-i,20000); high=rng.random(b)<(.65 if sum(styles<0)>=3 else .25); slow=(~high)&(rng.random(b)<.3); v=scores+rng.normal(size=(b,m))*noise+(high.astype(int)-slow.astype(int))[:,None]*styles
+  b=min(n-i,20000); v=-flow_times(scores,noise,styles,rng,b,r.get('distance',1400))
   top=np.argsort(-v,axis=1)[:,:3]; wins+=np.bincount(top[:,0],minlength=m)
   if visual:
    exact+=np.bincount(top[:,0]*m+top[:,1],minlength=m*m)
@@ -147,6 +149,7 @@ def simulate(r,scale=1.,n=500000,seed=1):
     rows.append({'pair':'-'.join(map(str,nums)),'p':int(mat[idx])/n})
    return rows
   out['visual_extra']={'exacta':top_entries(exact,2,True),'trio':top_entries(trio,3,False),'trifecta':top_entries(triple,3,True)}
+ out['engine_version']='raceflow-v1'
  return out
 def payouts(raw):
  out={}
@@ -200,7 +203,7 @@ def process(races,current,history,now,raw,history_dir,state_path):
   if winner not in f['win']:continue
   brier.append(sum((p-(no==winner))**2 for no,p in f['win'].items()))
   if f.get('model_version') == '8.4':
-   for s,p in f.get('alternatives',{}).items():loss[s].append(-math.log(max(1e-9,p.get(winner,0))))
+   for s,p in (f.get('alternatives',{}) if f.get('engine_version')=='raceflow-v1' else {}).items():loss[s].append(-math.log(max(1e-9,p.get(winner,0))))
   for kind,choices in [('win',[max(f['win'],key=f['win'].get)]),('pair',[x['pair'] for x in f['pair'] if x['p']>=.5]),('wide',[x['pair'] for x in f['wide'] if x['p']>=.7])]:
    if not any(x.startswith(kind+':') for x in o):continue
    for choice in choices:
@@ -222,7 +225,7 @@ def process(races,current,history,now,raw,history_dir,state_path):
   elif k in ledger:r['analysis']= {x:ledger[k][x] for x in ('trials','stars','grade','pair','wide','win','coverage')}
   if k in outcomes and k in ledger and k not in actual:ledger[k].pop('final_active',None)
  # Historical replay is separate from live ledger; use at most 12 recent completed races per run.
- replay=state.setdefault('replay',{}); byday=defaultdict(dict); mm=defaultdict(dict)
+ replay=state.setdefault('replay-raceflow-v1',{}); byday=defaultdict(dict); mm=defaultdict(dict)
  for hh,rr in history:
   for h in hh:byday[h['競走年月日']][(key(h),h['馬番'])]=h
   for m in rr:mm[m['競走年月日']][key(m)]=m

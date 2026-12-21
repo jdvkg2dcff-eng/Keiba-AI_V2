@@ -186,7 +186,7 @@ def wrap_process(original,simulate):
             # KeibaAI prospective ability review v1
             try:
                 from ability_review import Review, key as review_key
-                review=Review(ledger_path.parent/"ability-review-v1.json",state,today)
+                review=Review(ledger_path.parent/"ability-review-raceflow-v1.json",state,today)
                 review.reconcile(read_json(ledger_path,{}))
                 review.activate([r for r in races if not r.get("completed")])
             except Exception as e:
