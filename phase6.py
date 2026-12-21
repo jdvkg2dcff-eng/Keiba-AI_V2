@@ -120,15 +120,34 @@ def simulate(r,scale=1.,n=500000,seed=1):
  if m<3:return None
  w=(r.get('_adaptive_weights') or {k:v for k,v in W.items() if k!='weight'}); scores=np.array([weighted(h['ratings'],w)+.12*(weighted({**h['condition'],'body':h['condition'].get('body',h['ratings'].get('weight'))},C)-50) for h in hs]); noise=np.array([9+.45*sum(not val(h['ratings'].get(k)) for k in W)+.25*sum(not val(h['condition'].get(k)) for k in C) for h in hs])*scale
  styles=np.array([(-3 if h.get('style')=='front' else 3 if h.get('style')=='close' else 0) for h in hs]); rng=np.random.default_rng(seed); wins=np.zeros(m,dtype=np.int64); pairs=np.zeros((m,m),dtype=np.int64); wide=pairs.copy()
+ visual=n>=100000
+ if visual:
+  exact=np.zeros(m*m,dtype=np.int64); trio=np.zeros(m*m*m,dtype=np.int64); triple=trio.copy()
  for i in range(0,n,20000):
   b=min(n-i,20000); high=rng.random(b)<(.65 if sum(styles<0)>=3 else .25); slow=(~high)&(rng.random(b)<.3); v=scores+rng.normal(size=(b,m))*noise+(high.astype(int)-slow.astype(int))[:,None]*styles
   top=np.argsort(-v,axis=1)[:,:3]; wins+=np.bincount(top[:,0],minlength=m)
+  if visual:
+   exact+=np.bincount(top[:,0]*m+top[:,1],minlength=m*m)
+   t=np.sort(top,axis=1); trio+=np.bincount((t[:,0]*m+t[:,1])*m+t[:,2],minlength=m*m*m)
+   triple+=np.bincount((top[:,0]*m+top[:,1])*m+top[:,2],minlength=m*m*m)
   for a,c in [(0,1),(0,2),(1,2)]:
    x=np.minimum(top[:,a],top[:,c]); y=np.maximum(top[:,a],top[:,c]); z=np.bincount(x*m+y,minlength=m*m).reshape(m,m); wide+=z
    if c==1:pairs+=z
  def entries(mat): return [{'pair':f'{min(hs[i]["no"],hs[j]["no"])}-{max(hs[i]["no"],hs[j]["no"])}','p':int(mat[i,j])/n} for i in range(m) for j in range(i+1,m)]
  p=entries(pairs); q=entries(wide); wp={str(h['no']):int(wins[i])/n for i,h in enumerate(hs)}; peak=max(wp.values()); best=max(x['p'] for x in p); cov=r.get('coverage',0); stars=1+sum(best>=x for x in (.18,.30,.45,.60)); grade='B' if cov>=.8 else 'C' if cov>=.55 else 'D'
- return dict(trials=n,seed=seed,win=wp,pair=p,wide=q,stars=stars,grade=grade,coverage=cov,scale=scale)
+ out=dict(trials=n,seed=seed,win=wp,pair=p,wide=q,stars=stars,grade=grade,coverage=cov,scale=scale)
+ if visual:
+  def top_entries(mat,dim,ordered):
+   rows=[]
+   for idx in np.argsort(-mat)[:3]:
+    if mat[idx]<=0:continue
+    ids=np.unravel_index(int(idx),(m,)*dim)
+    nums=[hs[j]['no'] for j in ids]
+    if not ordered:nums.sort()
+    rows.append({'pair':'-'.join(map(str,nums)),'p':int(mat[idx])/n})
+   return rows
+  out['visual_extra']={'exacta':top_entries(exact,2,True),'trio':top_entries(trio,3,False),'trifecta':top_entries(triple,3,True)}
+ return out
 def payouts(raw):
  out={}
  with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -230,3 +249,7 @@ def process(races,current,history,now,raw,history_dir,state_path):
 # KeibaAI adaptive learning integration v1
 from adaptive_learning import wrap_process as _wrap_adaptive_process
 process = _wrap_adaptive_process(process, simulate)
+
+# KeibaAI auto preview integration v1
+from auto_preview import wrap_process as _wrap_auto_preview
+process = _wrap_auto_preview(process)
