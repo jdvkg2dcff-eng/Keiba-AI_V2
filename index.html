@@ -61,7 +61,7 @@ $('narCsv').onchange=async e=>{try{if(worker)throw Error('計算を中止して�
 
 let autoLoaded=false; async function autoRefresh(){if(worker||csvCache.size)return;try{const res=await fetch('data/races.json',{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);const x=await res.json();const old=current();if(!autoLoaded||JSON.stringify(x)!==JSON.stringify(races)){load(x);if(old&&x.some(r=>r.date===old.date&&r.venue===old.venue&&r.race===old.race)){$('date').value=old.date;changeDate();$('venue').value=old.venue;changeVenue();$('race').value=old.race;show()}autoLoaded=true}$('csvStatus').textContent='自動取得データ：'+x.length+'レース。更新時刻は取得元欄を確認。'}catch(e){$('csvStatus').textContent='自動取得未接続／既存データ保持：'+e.message}}
 function pairTable(a){return a.length?'<table><tr><th>レース</th><th>組合せ</th><th>馬連</th><th>ワイド</th></tr>'+a.map(x=>'<tr><td>'+esc(x.label||'')+'</td><td>'+esc(x.pair)+'</td><td>'+pct(x.p,1)+'</td><td>'+pct(x.q,1)+'</td></tr>').join('')+'</table>':'該当なし';}
-function qualifying(a,label){if(!a)return [];let q=new Map(a.wide.map(x=>[x.pair,x.p]));return a.pair.map(x=>({...x,q:q.get(x.pair)||0,label})).filter(x=>x.q>=.6).sort((a,b)=>b.p-a.p)}
+function qualifying(a,label){if(!a)return [];let q=new Map(a.wide.map(x=>[x.pair,x.p]));return a.pair.map(x=>({...x,q:q.get(x.pair)||0,label})).filter(x=>x.q>=.7).sort((a,b)=>b.p-a.p)}
 function p6show(r){let a=r?.analysis;let el=$('p6meta');if(!el)return;el.textContent=(a?'自動予測：'+ '★'.repeat(a.stars)+'☆'.repeat(5-a.stars)+' / 信頼度 '+a.grade+' / '+a.trials.toLocaleString()+'回':'自動予測未保存')+' / 能力充足率 '+(r?.coverage==null?'—':pct(r.coverage,1))+' / 体調充足率 '+(r?.condition_coverage==null?'—':pct(r.condition_coverage,1))+' / バイアス対象 '+(r?.bias_info?.races??0)+'レース';$('p6pairs').innerHTML=pairTable(qualifying(a,''));$('p6all').innerHTML=pairTable(races.filter(x=>!x.completed).flatMap(x=>qualifying(x.analysis,x.date+' '+x.venue+' '+x.race+'R')));}
 function p6local(l){let p=Object.entries(l.combos['馬連']).map(([pair,v])=>({pair,p:v/l.n})),q=Object.entries(l.combos['ワイド']).map(([pair,v])=>({pair,p:v/l.n}));let best=Math.max(...p.map(x=>x.p));let stars=1+[.18,.30,.45,.60].filter(x=>best>=x).length;$('p6meta').textContent='今回の手動試行：'+'★'.repeat(stars)+'☆'.repeat(5-stars)+' / 自動予測の信頼度とは別 / '+l.n.toLocaleString()+'回';$('p6pairs').innerHTML=pairTable(qualifying({pair:p,wide:q},''));}
 async function p6stats(){try{let res=await fetch('data/stats.json',{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);let s=await res.json();$('p6stats').innerHTML='<p>更新 '+esc(s.updated_at)+' / 保存 '+s.forecast_count+'件 / 照合 '+s.settled+'件 / Brier '+(s.brier?.toFixed(4)??'—')+' / 学習補正 '+s.scale+'</p><table><tr><th>種類</th><th>件数</th><th>的中率</th><th>仮想回収率</th></tr>'+Object.entries(s.stats).map(([k,v])=>'<tr><td>'+({win:'単勝',pair:'馬連',wide:'ワイド'}[k])+'</td><td>'+v.n+'</td><td>'+(v.n?pct(v.hit,v.n):'—')+'</td><td>'+(v.stake?pct(v.return,v.stake):'—')+'</td></tr>').join('')+'</table><p>'+esc(s.note)+'</p><p>'+ (s.validation?'時系列検証 '+s.validation.train+' / '+s.validation.test+'件':'継続学習：検証データ蓄積中')+'</p><p>過去再構成検証 '+(s.replay?.n??0)+'件 / Brier '+(s.replay?.brier?.toFixed(4)??'—')+' / 均等モデル '+(s.replay?.uniform_brier?.toFixed(4)??'—')+' / 本命1着率 '+(s.replay?.top1==null?'—':pct(s.replay.top1,1))+'</p><small>'+esc(s.replay?.note||'')+'</small>'}catch(e){$('p6stats').textContent='検証データ未取得：'+e.message}}
@@ -641,8 +641,10 @@ render();setInterval(render,600);document.addEventListener('change',()=>setTimeo
 
 
 
+
+
 <script>
-// KeibaAI wide-only qualifying v3
+// KeibaAI wide-only qualifying v4
 (function(){
 'use strict';
 const valid=p=>typeof p==='number'&&Number.isFinite(p)&&p>=0&&p<=1;
@@ -673,23 +675,60 @@ function collect(r){
  };
  const wide=get('wide',3),pair=get('pair',1);
  if(!wide||!pair)return null;
- return [...wide.entries()].filter(([k,x])=>x.p>=.6).map(([k,x])=>({key:k,wide:x.p,pair:pair.get(k).p,horses:x.ns.map(no=>({no,name:hs.get(no).name||'',win:w[no]}))})).sort((a,b)=>b.wide-a.wide)
+ return [...wide.entries()].filter(([k,x])=>x.p>=.7).map(([k,x])=>({key:k,wide:x.p,pair:pair.get(k).p,horses:x.ns.map(no=>({no,name:hs.get(no).name||'',win:w[no]}))})).sort((a,b)=>b.wide-a.wide)
+}
+const kinds={win:'単勝',pair:'馬連',wide:'ワイド',exacta:'馬単',trio:'三連複',trifecta:'三連単'};
+function recommend(r,now){
+ const p=r.auto_preview,w=r.analysis?.win;
+ if(!p||!Array.isArray(p.bets)||!Array.isArray(p.horses)||!Array.isArray(r.horses)||!w)return null;
+ const at=Date.parse(p.at);
+ if(!Number.isFinite(at)||at>=start(r)||at>now||at<Date.parse(r.date+'T00:00:00+09:00'))return null;
+ const hs=new Map(r.horses.filter(h=>!h.cancelled).map(h=>[String(h.no),h])), n=hs.size;
+ if(n<3||p.horses.length!==n||Object.keys(w).length!==n||!valid(p.coverage)||p.coverage<.9)return null;
+ const keys=new Set();
+ for(const h of p.horses){
+  const k=String(h.key);
+  if(keys.has(k)||!hs.has(k)||!valid(h.p)||!valid(w[k])||Math.abs(h.p-w[k])>1e-7)return null;
+  keys.add(k)
+ }
+ if(Math.abs([...keys].reduce((s,k)=>s+w[k],0)-1)>.02)return null;
+ const seen=new Set(),out=[];
+ for(const b of p.bets){
+  if(!Object.hasOwn(kinds,b.kind)||!['A','S'].includes(b.grade)||!valid(b.p)||b.p<.5||(b.kind==='wide'&&b.p<.7))continue;
+  const ns=String(b.key).split('-'),len=b.kind==='win'?1:['trio','trifecta'].includes(b.kind)?3:2;
+  if(ns.length!==len||new Set(ns).size!==len||!ns.every(k=>hs.has(k)))continue;
+  if(b.kind==='win'&&Math.abs(b.p-w[ns[0]])>1e-7)continue;
+  if(['pair','wide'].includes(b.kind)){
+   const canon=x=>String(x).split('-').sort((a,b)=>+a-+b).join('-');
+   const row=r.analysis[b.kind]?.find(x=>canon(x.pair)===canon(b.key));
+   if(!row||!valid(row.p)||Math.abs(row.p-b.p)>1e-7)continue
+  }
+  const k=b.kind+':'+(['pair','wide','trio'].includes(b.kind)?ns.slice().sort((a,b)=>+a-+b).join('-'):ns.join('-'));
+  if(seen.has(k))continue;seen.add(k);
+  out.push({kind:b.kind,key:ns.join(['exacta','trifecta'].includes(b.kind)?' → ':' - '),p:b.p,grade:b.grade,names:ns.map(k=>hs.get(k).name||k+'番').join(' / ')})
+ }
+ return out.sort((a,b)=>(b.grade==='S')-(a.grade==='S')||b.p-a.p)
 }
 function el(t,s,c){const e=document.createElement(t);if(s!==undefined)e.textContent=s;if(c)e.className=c;return e}
 function open(r){
  for(const [id,v] of [['date',r.date],['venue',r.venue],['race',r.race]]){const e=document.getElementById(id);if(e&&e.value!==String(v)){e.value=String(v);e.dispatchEvent(new Event('change',{bubbles:true}))}}
  document.getElementById('raceMeta')?.scrollIntoView({behavior:'smooth',block:'center'})
 }
-let host,list,summary,sig='';
+let host,list,summary,recHost,recList,recSummary,sig='',recSig='';
 function build(){
  if(host)return true;
  const a=document.getElementById('keiba-auto-preview')||document.getElementById('p6meta')?.closest('section');
  if(!a)return false;
  host=el('section');host.id='keiba-qualifying-panel';
  const css=el('style');css.textContent='#p6all,#keiba-uncertainty{display:none!important}#keiba-qualifying-panel .kw-card{background:#243548;border:1px solid #45596c;border-radius:10px;padding:12px;margin:10px 0}#keiba-qualifying-panel .kw-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}#keiba-qualifying-panel .kw-prob{color:#82e2c3;font-weight:700;white-space:nowrap}#keiba-qualifying-panel .kw-item{border-top:1px solid #45596c;padding:10px 0}#keiba-qualifying-panel .kw-muted{font-size:13px;color:#b7c9dc}#keiba-qualifying-panel .kw-win{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-top:8px}';
- host.append(css,el('h2','ワイド60%以上のレース'),el('small','発走前のモデル推定確率。ワイド60%以上のみ抽出し、対象2頭の馬連・単勝確率を表示します。確率帯 S=80%以上、A=70%以上、B=60%以上（AI信頼度とは別）。'));
+ host.append(css,el('h2','ワイド70%以上のレース'),el('small','発走前のモデル推定確率。ワイド70%以上のみ抽出し、対象2頭の馬連・単勝確率を表示します。確率帯 S=80%以上、A=70%以上（AI信頼度とは別）。'));
  summary=el('p',undefined,'kw-muted');list=el('div');host.append(summary,list);
  a.insertAdjacentElement('beforebegin',host);
+ recHost=el('section');recHost.id='keiba-as-panel';
+ css.textContent+=css.textContent.split('}').filter(x=>x.includes('#keiba-qualifying-panel')).map(x=>x.replaceAll('#keiba-qualifying-panel','#keiba-as-panel')+'}').join('');
+ recHost.append(el('h2','AI信頼度 A・S の予想候補'),el('small','全競馬場の発走前自動予想から、買い目別AI信頼度A・Sのみ表示（ワイドは70%以上）。ワイドの確率帯とは別判定。信頼度は暫定評価で、実測的中率ではありません。'));
+ recSummary=el('p',undefined,'kw-muted');recList=el('div');recHost.append(recSummary,recList);
+ host.insertAdjacentElement('afterend',recHost);
  const old=document.getElementById('p6all');if(old?.previousElementSibling?.textContent.trim()==='全レース条件抽出')old.previousElementSibling.hidden=true;
  return true
 }
@@ -697,18 +736,19 @@ function render(){
  if(!build())return;
  let data=[];try{if(Array.isArray(races))data=races}catch{}
  const now=Date.now(),today=day(),pending=data.filter(r=>r.date===today&&!r.completed&&start(r)>now);
+ renderRec(pending,now,today);
  const parsed=pending.map(r=>({r,rows:collect(r)})),results=parsed.filter(x=>x.rows?.length).sort((a,b)=>start(a.r)-start(b.r));
  const missing=parsed.filter(x=>x.rows===null).length,stamp=JSON.stringify([today,pending.length,missing,results.map(x=>[x.r.venue,x.r.race,x.r.time,x.rows])]);
  if(stamp===sig)return;sig=stamp;
  summary.textContent=today+'｜発走前 '+pending.length+'R ／ 該当 '+results.length+'R ／ 未判定 '+missing+'R';
- list.replaceChildren();if(!results.length){list.append(el('p','ワイド60%以上の該当なし','kw-muted'));return}
+ list.replaceChildren();if(!results.length){list.append(el('p','ワイド70%以上の該当なし','kw-muted'));return}
  for(const {r,rows} of results){
   const c=el('div',undefined,'kw-card'),head=el('div',undefined,'kw-row');
   let time=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(start(r)));
   head.append(el('strong',r.venue+' '+r.race+'R'),el('span',time,'kw-muted'));c.append(head);
   for(const x of rows){
    const item=el('div',undefined,'kw-item'),line=el('div',undefined,'kw-row'),p=el('div',undefined,'kw-row');
-   line.append(el('strong','ワイド '+x.key),el('span',pct(x.wide)+' ／ 確率帯 '+(x.wide>=.8?'S':x.wide>=.7?'A':'B'),'kw-prob'));
+   line.append(el('strong','ワイド '+x.key),el('span',pct(x.wide)+' ／ 確率帯 '+(x.wide>=.8?'S':'A'),'kw-prob'));
    p.append(el('span','馬連 '+x.key),el('strong',pct(x.pair)));
    item.append(line,p);
    const win=el('div',undefined,'kw-win');
@@ -716,6 +756,27 @@ function render(){
    item.append(win);c.append(item)
   }
   const b=el('button','レース詳細');b.type='button';b.addEventListener('click',()=>open(r));c.append(b);list.append(c)
+ }
+}
+function renderRec(pending,now,today){
+ const parsed=pending.map(r=>({r,rows:recommend(r,now)}));
+ const results=parsed.filter(x=>x.rows?.length).sort((a,b)=>start(a.r)-start(b.r));
+ const missing=parsed.filter(x=>x.rows===null).length,count=results.reduce((s,x)=>s+x.rows.length,0);
+ const stamp=JSON.stringify([today,pending.length,missing,results.map(x=>[x.r.venue,x.r.race,x.r.time,x.rows])]);
+ if(stamp===recSig)return;recSig=stamp;
+ recSummary.textContent=today+'｜発走前 '+pending.length+'R ／ 該当 '+results.length+'R・'+count+'候補 ／ 未判定 '+missing+'R';
+ recList.replaceChildren();
+ if(!results.length){recList.append(el('p','現在、条件を満たすA・Sの予想候補はありません。','kw-muted'));return}
+ for(const {r,rows} of results){
+  const c=el('div',undefined,'kw-card'),head=el('div',undefined,'kw-row');
+  const time=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(start(r)));
+  head.append(el('strong',r.venue+' '+r.race+'R'),el('span',time,'kw-muted'));c.append(head);
+  for(const x of rows){
+   const item=el('div',undefined,'kw-item'),line=el('div',undefined,'kw-row');
+   line.append(el('strong',kinds[x.kind]+' '+x.key),el('span','信頼度 '+x.grade+' ／ '+pct(x.p),'kw-prob'));
+   item.append(line,el('small',x.names,'kw-muted'));c.append(item)
+  }
+  const b=el('button','レース詳細');b.type='button';b.addEventListener('click',()=>open(r));c.append(b);recList.append(c)
  }
 }
 render();setInterval(render,3000);document.addEventListener('change',()=>setTimeout(render,30));
