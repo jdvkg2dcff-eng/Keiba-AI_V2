@@ -37,6 +37,7 @@ def enhance(races,current,history,now):
     observation=(k[0],100*(n-p)/(n-1)); gate_history[(k[1],m.get('距離'),int(gate))].append(observation); gate_pool[(k[1],m.get('芝ダート区分'),int(gate))].append(observation)
  for a in hist.values(): a.sort(key=lambda x:x[0],reverse=True)
  refcache={}
+ margin_lookup=build_margins(history,key,rank,num)
  for r in races:
   d=r['date'].replace('-',''); k=(d,r['venue'],r['race']); m=meta[k]; earlier=[]
   # Same-day bias only for a genuinely upcoming race; require paid/finished prior race evidence via full placings.
@@ -63,6 +64,7 @@ def enhance(races,current,history,now):
      if n and n>1 and p and p<=n: vals.append(100*(n-p)/(n-1))
     return avg(vals)
    dist=num(m.get('距離'))
+   h['raceflow_profile']=flow_profile(allpast,dist,rank,num,margin_lookup)
    if 'distance' not in ratings and dist:
     v=performance([x for x in allpast if num(x[2].get('距離')) and abs(num(x[2].get('距離'))-dist)<=200][:20])
     if v is not None: ratings['distance']=v; proxy['distance']='近似距離±200mの実績'
@@ -116,7 +118,7 @@ def enhance(races,current,history,now):
  return races
 
 # KeibaAI section simulation raceflow-v1
-from raceflow import flow_times
+from raceflow import flow_times, flow_times_v1, build_margins, flow_profile
 def simulate(r,scale=1.,n=500000,seed=1):
  hs=[h for h in r['horses'] if not h.get('cancelled')]; m=len(hs)
  if m<3:return None
@@ -126,7 +128,7 @@ def simulate(r,scale=1.,n=500000,seed=1):
  if visual:
   exact=np.zeros(m*m,dtype=np.int64); trio=np.zeros(m*m*m,dtype=np.int64); triple=trio.copy()
  for i in range(0,n,20000):
-  b=min(n-i,20000); v=-flow_times(scores,noise,styles,rng,b,r.get('distance',1400))
+  b=min(n-i,20000); v=-(flow_times_v1(scores,noise,styles,rng,b,r.get('distance',1400)) if r.get('_raceflow_old') else flow_times(scores,noise,styles,rng,b,r.get('distance',1400),profiles=[h.get('raceflow_profile',{}) for h in hs]))
   top=np.argsort(-v,axis=1)[:,:3]; wins+=np.bincount(top[:,0],minlength=m)
   if visual:
    exact+=np.bincount(top[:,0]*m+top[:,1],minlength=m*m)
@@ -149,7 +151,7 @@ def simulate(r,scale=1.,n=500000,seed=1):
     rows.append({'pair':'-'.join(map(str,nums)),'p':int(mat[idx])/n})
    return rows
   out['visual_extra']={'exacta':top_entries(exact,2,True),'trio':top_entries(trio,3,False),'trifecta':top_entries(triple,3,True)}
- out['engine_version']='raceflow-v1'
+ out['engine_version']='raceflow-v1' if r.get('_raceflow_old') else 'raceflow-v2'
  return out
 def payouts(raw):
  out={}
@@ -203,7 +205,7 @@ def process(races,current,history,now,raw,history_dir,state_path):
   if winner not in f['win']:continue
   brier.append(sum((p-(no==winner))**2 for no,p in f['win'].items()))
   if f.get('model_version') == '8.4':
-   for s,p in (f.get('alternatives',{}) if f.get('engine_version')=='raceflow-v1' else {}).items():loss[s].append(-math.log(max(1e-9,p.get(winner,0))))
+   for s,p in (f.get('alternatives',{}) if f.get('engine_version')=='raceflow-v2' else {}).items():loss[s].append(-math.log(max(1e-9,p.get(winner,0))))
   for kind,choices in [('win',[max(f['win'],key=f['win'].get)]),('pair',[x['pair'] for x in f['pair'] if x['p']>=.5]),('wide',[x['pair'] for x in f['wide'] if x['p']>=.7])]:
    if not any(x.startswith(kind+':') for x in o):continue
    for choice in choices:
@@ -225,7 +227,7 @@ def process(races,current,history,now,raw,history_dir,state_path):
   elif k in ledger:r['analysis']= {x:ledger[k][x] for x in ('trials','stars','grade','pair','wide','win','coverage')}
   if k in outcomes and k in ledger and k not in actual:ledger[k].pop('final_active',None)
  # Historical replay is separate from live ledger; use at most 12 recent completed races per run.
- replay=state.setdefault('replay-raceflow-v1',{}); byday=defaultdict(dict); mm=defaultdict(dict)
+ replay=state.setdefault('replay-raceflow-v2',{}); byday=defaultdict(dict); mm=defaultdict(dict)
  for hh,rr in history:
   for h in hh:byday[h['競走年月日']][(key(h),h['馬番'])]=h
   for m in rr:mm[m['競走年月日']][key(m)]=m
@@ -256,3 +258,7 @@ process = _wrap_adaptive_process(process, simulate)
 # KeibaAI auto preview integration v1
 from auto_preview import wrap_process as _wrap_auto_preview
 process = _wrap_auto_preview(process)
+
+# KeibaAI balanced raceflow-v2
+from raceflow import wrap_review as _wrap_raceflow_review
+process = _wrap_raceflow_review(process, simulate)

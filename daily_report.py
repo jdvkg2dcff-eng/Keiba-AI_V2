@@ -121,6 +121,12 @@ def format_report(r):
             for label,kind in [("単勝","win"),("馬連","pair"),("ワイド","wide"),("三連複","trio")]:
                 lines.append("  "+label+"（最多確率1点） "+f"{100*s['base'][kind]:.1f}% → {100*s['candidate'][kind]:.1f}%")
         lines.append("  専用候補 "+str(sum(k!="all" for k in review))+" / 採用 "+str(sum(v.get("status")=="ADOPT" for v in review.values())))
+    cmp=r.get("raceflow_comparison",{})
+    if cmp:
+        lines.append("■ 展開モデル旧→新：保存 "+str(cmp.get("saved",0))+"R / 照合 "+str(cmp.get("n",0))+"R")
+        if cmp.get("n"):
+            for label,k in [("単勝","win"),("馬連","pair"),("ワイド","wide"),("三連複","trio")]:
+                lines.append("  "+label+"（最多確率1点） "+f"{cmp['old'][k]*100:.1f}% → {cmp['new'][k]*100:.1f}%")
     return "\n".join(lines)
 
 def main():
@@ -137,6 +143,11 @@ def main():
     state=json.loads(state_path.read_text(encoding="utf-8"))
     races=json.loads(Path(a.races).read_text(encoding="utf-8"))
     report=collect(state,races,day)
+    # RaceFlow2 comparison report
+    try:
+        stats=json.loads(Path("data/stats.json").read_text(encoding="utf-8"))
+        if stats.get("updated_at","")[:10]==day:report["raceflow_comparison"]=stats.get("raceflow_comparison",{})
+    except (OSError,ValueError,TypeError):pass
     # Ability review daily report
     try:
         stats=json.loads(Path("data/stats.json").read_text(encoding="utf-8"))

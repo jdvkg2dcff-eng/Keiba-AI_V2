@@ -32,7 +32,7 @@ def snapshot(r,f):
     for h in r["horses"]:
         if h.get("cancelled"): continue
         horses.append({"no":int(h["no"]),"ratings":{k:float(v) for k,v in h.get("ratings",{}).items() if k in BASE and valid(v)},
-            "condition":{k:float(v) for k,v in h.get("condition",{}).items() if valid(v)},"style":h.get("style")})
+            "condition":{k:float(v) for k,v in h.get("condition",{}).items() if valid(v)},"style":h.get("style"),"raceflow_profile":h.get("raceflow_profile",{})})
     if set(str(h["no"]) for h in horses)!=set(f["win"]): raise ValueError("snapshot starters differ")
     return {"at":f["at"],"start":f["start"],"scale":float(f.get("scale",r.get("noise_scale",1.0))),
             "race":{"date":r["date"],"venue":r["venue"],"race":r["race"],"distance":str(r.get("distance","")),
@@ -186,7 +186,7 @@ def wrap_process(original,simulate):
             # KeibaAI prospective ability review v1
             try:
                 from ability_review import Review, key as review_key
-                review=Review(ledger_path.parent/"ability-review-raceflow-v1.json",state,today)
+                review=Review(ledger_path.parent/"ability-review-raceflow-v2.json",state,today)
                 review.reconcile(read_json(ledger_path,{}))
                 review.activate([r for r in races if not r.get("completed")])
             except Exception as e:

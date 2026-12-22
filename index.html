@@ -9,25 +9,27 @@ function engine(){
  let spare=null;function normal(){if(spare!==null){let v=spare;spare=null;return v}let a=Math.sqrt(-2*Math.log(Math.max(1e-12,rand()))),b=6.283185307*rand();spare=a*Math.sin(b);return a*Math.cos(b)}
  const m=horses.length,st=horses.map(h=>h.style==='front'?1:h.style==='close'?-1:0),front=st.filter(v=>v>0).length,prob=Math.min(.76,.20+.14*Math.max(0,front-1));
  const clip=(x,a,b)=>Math.max(a,Math.min(b,x)),endurance=clip((Number(distance)>0?Number(distance):1400)/1400,.65,1.6);
+ function get(h,k,d,lo,hi){const v=h.raceflow_profile?.[k];return typeof v==='number'&&Number.isFinite(v)?clip(v,lo,hi):d}
+ const noi=horses.map(h=>h.noise*get(h,'variation',1,.75,1.25)),scores=horses.map(h=>h.score+get(h,'margin_adjust',0,-3,3)),stamina=horses.map(h=>get(h,'stamina',1,.8,1.2));
  const counts=horses.map(()=>[0,0,0]),combos=Object.fromEntries(['馬連','馬単','ワイド','三連複','三連単'].map(k=>[k,{}]));
  function add(k,a,sort=false){let key=(sort?a.slice().sort((a,b)=>a-b):a).join('-');combos[k][key]=(combos[k][key]||0)+1}
  const burst=new Float64Array(m),form=new Float64Array(m),delay=new Float64Array(m),elapsed=new Float64Array(m),fatigue=new Float64Array(m),costs=new Float64Array(m);
  let visual_order=[],visual_splits={},visual_pace='';
- const role=[-2.25,-1,.55,1.35],paceEffect=[-1.5,-.9,.35,.9];
+ const role=[-1.9,-.8,.45,1.20],paceEffect=[-1.5,-.9,.35,.9];
  for(let i=0;i<n;i++){
   let u=rand(),p=pace==='auto'?(u<prob?1:u<prob+(1-prob)*.30?-1:0):pace==='high'?1:pace==='slow'?-1:0;
   let leader=0;
-  for(let j=0;j<m;j++){burst[j]=clip(st[j]+.65*normal(),-2,2);form[j]=.78*normal()*horses[j].noise;delay[j]=rand()<.075?.6+1.8*rand():0;elapsed[j]=0;fatigue[j]=0;if(i===0)visual_splits[horses[j].no]=[0]}
+  for(let j=0;j<m;j++){burst[j]=clip(st[j]+.65*normal(),-2,2);form[j]=.72*normal()*noi[j];delay[j]=rand()<.06?.5+1.2*rand():0;elapsed[j]=0;fatigue[j]=0;if(i===0)visual_splits[horses[j].no]=[0]}
   for(let k=0;k<4;k++){
    let crowd=0;if(k)for(let j=0;j<m;j++)if(elapsed[j]-leader<5)crowd++;crowd/=m;
    for(let j=0;j<m;j++){
-    let gap=elapsed[j]-leader,traffic=k?(rand()<clip(.07+.24*crowd+.035*(m-8)+.08*(st[j]<0),.03,.55)&&gap>1&&gap<12?.4+1.6*rand():0):delay[j];
-    let cost=100-.22*(horses[j].score-50+form[j]+.68*normal()*horses[j].noise)+role[k]*burst[j]+traffic+paceEffect[k]*p;
-    if(k>=2)cost+=fatigue[j]*(k===2?.60:1.35)*endurance+.75*p*st[j];
+    let gap=elapsed[j]-leader,traffic=k?(rand()<clip(.05+.16*crowd+.025*(m-8)+.04*(st[j]<0),.02,.40)&&gap>1&&gap<12?.3+1.1*rand():0):delay[j];
+    let cost=100-.22*(scores[j]-50+form[j]+.60*normal()*noi[j])+role[k]*burst[j]+traffic+paceEffect[k]*p;
+    if(k>=2)cost+=fatigue[j]*(k===2?.45:.85)*endurance*stamina[j]+.35*p*st[j];
     costs[j]=clip(cost,70,132)
    }
    leader=Infinity;for(let j=0;j<m;j++){elapsed[j]+=costs[j];leader=Math.min(leader,elapsed[j]);if(i===0)visual_splits[horses[j].no].push(elapsed[j])}
-   if(k<2)for(let j=0;j<m;j++)fatigue[j]+=Math.max(0,.85*burst[j]+.70*p+.5*(elapsed[j]-leader<2.2)+.12*Math.max(0,100-costs[j]))
+   if(k<2)for(let j=0;j<m;j++)fatigue[j]+=Math.max(0,.70*burst[j]+.43*p+.30*(elapsed[j]-leader<2.2)+.075*Math.max(0,100-costs[j]))
   }
   let a=-1,b=-1,c=-1,x=Infinity,y=x,z=x;
   for(let j=0;j<m;j++){let v=elapsed[j];if(v<x){c=b;z=y;b=a;y=x;a=j;x=v}else if(v<y){c=b;z=y;b=j;y=v}else if(v<z){c=j;z=v}}
@@ -37,7 +39,7 @@ function engine(){
   add('馬連',[A,B],true);add('馬単',[A,B]);add('ワイド',[A,B],true);add('ワイド',[A,C],true);add('ワイド',[B,C],true);add('三連複',[A,B,C],true);add('三連単',[A,B,C]);
   if(i%20000===0)postMessage({progress:i/n})
  }
- postMessage({counts,combos,n,seed,visual_order,visual_splits,visual_pace,engine_version:'raceflow-v1'})
+ postMessage({counts,combos,n,seed,visual_order,visual_splits,visual_pace,engine_version:'raceflow-v2'})
  }
 };
 $('run').onclick=()=>{if(worker)return;let r=current(),hs=r.horses.filter(h=>!h.cancelled);if(hs.length<3){$('status').textContent='出走馬3頭以上が必要';return}let cond=$('condition').checked,bias=$('bias').checked,n=+$('trials').value,seed=$('mode').value==='random'?crypto.getRandomValues(new Uint32Array(1))[0]:+$('seed').value>>>0;$('seed').value=seed;let horses=hs.map(h=>{let missing=keys.filter(k=>!valid(h.ratings?.[k])).length;return {...h,score:score(h.ratings,r.adaptive_weights||W,[...(r.adaptive_weights?[]:['weight']),...(!bias?['bias']:[])])+(cond?(score({...h.condition,body:h.condition?.body??h.ratings?.weight},C)-50)*.12:0),noise:(9+missing*.45+(cond?ck.filter(k=>!valid(h.condition?.[k])).length*.25:0))*(r.noise_scale||1)}});let cfg={horses,n,seed,distance:r.distance,pace:$('pace').value,cond,bias,date:r.date,venue:r.venue,race:r.race,source:r.source};let url=URL.createObjectURL(new Blob(['('+engine.toString()+')()'],{type:'text/javascript'}));worker=new Worker(url);URL.revokeObjectURL(url);$('status').textContent='計算中';$('run').disabled=true;worker.onmessage=e=>{if('progress'in e.data){$('progress').value=e.data.progress;return}last={...e.data,cfg,at:new Date().toISOString()};history.push(last);try{localStorage.setItem('keiba_history',JSON.stringify(history.slice(-10)))}catch{};worker.terminate();worker=null;$('run').disabled=false;$('progress').value=1;$('status').textContent=n.toLocaleString()+'回完了';results();hist()};worker.onerror=e=>{worker.terminate();worker=null;$('run').disabled=false;$('status').textContent='計算エラー '+e.message};worker.postMessage(cfg)};$('cancel').onclick=()=>{if(worker){worker.terminate();worker=null;$('run').disabled=false;$('status').textContent='中止'}};
