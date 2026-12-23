@@ -573,14 +573,15 @@ function make(){
  if(!a||!run)return false;
  host=E('section');host.id='keiba-auto-preview';let style=E('style');
  style.textContent='#keiba-auto-preview .kv-line{display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid #405166;padding:9px 0;font-size:14px}#keiba-auto-preview .kv-grade{white-space:nowrap;color:#8ee0c3}#keiba-auto-preview .kv-muted,#keiba-track .kv-muted{color:#b8c6d6;font-size:13px;line-height:1.65}#keiba-auto-preview details{margin:8px 0;background:#243547;padding:12px;border-radius:9px}#keiba-auto-preview summary{cursor:pointer}#keiba-track canvas{width:100%;display:block;background:#24432f;border-radius:10px;margin:12px 0}#keiba-track .kv-podium{display:flex;flex-wrap:wrap;gap:8px}#keiba-track .kv-podium span{background:#31485b;padding:8px;border-radius:8px}';
+ style.textContent+="#keiba-track .k2-hud{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}\n#keiba-track .k2-hud>div{background:#253849;padding:9px 6px;border-radius:8px;text-align:center}\n#keiba-track .k2-hud small{display:block;color:#b8c6d6;font-size:11px}\n#keiba-track .k2-hud strong{display:block;color:#f0eee7;font-size:clamp(13px,3.7vw,19px)}\n#keiba-track progress{width:100%;height:8px;accent-color:#87d8af}\n#keiba-track canvas{width:100%;max-width:100%;height:auto;display:block;background:#365e42;border-radius:10px;margin:10px 0}\n#keiba-track .k2-controls{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}\n#keiba-track .k2-controls button,#keiba-track .k2-controls select{font-size:13px;min-height:40px;padding:7px 10px}\n#keiba-track .k2-board{display:grid;gap:3px;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));margin-bottom:12px}\n#keiba-track .k2-rank{background:#253849;border-radius:6px;padding:6px;display:grid;grid-template-columns:18px 23px minmax(0,1fr) auto;gap:6px;align-items:center;font-size:13px}\n#keiba-track .k2-rank span:nth-child(3){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n#keiba-track .k2-rank small{font-size:10px;color:#c0cdd8}\n#keiba-track .k2-number{border-radius:4px;text-align:center;padding:3px 0;font-weight:bold}\n";
  host.append(style,E('h2','自動予想'),E('p','発走前の保存済み予測。信頼度は予測別の暫定評価で、実測的中率ではありません。オッズは穴分類だけに使用。','kv-muted'));
  detail=E('div');host.append(detail,E('h3','本日の全レース'));
  filter=E('select');for(let [v,t] of [['all','全レース'],['hole','穴・大穴候補あり']]){let o=E('option',t);o.value=v;filter.append(o)}filter.onchange=()=>{lastSig='';render()};all=E('div');host.append(filter,all);a.insertAdjacentElement('beforebegin',host);
- track=E('section');track.id='keiba-track';track.append(E('h2','レースシミュレーション'));
+ track=E('section');track.id='keiba-track';track.append(E('h2','2D レースシミュレーション'));
  caption=E('p','実行・再実行で、試行のうち1レースを映像風に再現します。','kv-muted');
- canvas=E('canvas');canvas.setAttribute('aria-label','競走馬のシミュレーション走行');canvas.width=960;canvas.height=360;
+ canvas=E('canvas');canvas.setAttribute('aria-label','競走馬のシミュレーション走行');canvas.width=960;canvas.height=540;
  podium=E('div',undefined,'kv-podium');replay=E('button','同じレースを再生');replay.type='button';replay.disabled=true;replay.onclick=()=>{if(shown)animate(shown)};
- track.append(caption,canvas,podium,replay,E('p','序盤・中盤・勝負所・終盤の区間計算を同じ試行から再現します。距離と着差はモデル内の相対値であり、実測タイム・実映像ではありません。','kv-muted'));
+ track.append(...setup2(),E('p','モンテカルロの同一試行にある4区間の通過値を補間。コース形状・走行レーン・馬の動きは模式演出です。着差は相対値で、枠情報がない場合の色は識別用です。実測タイムや実際の競馬場ではありません。','kv-muted'));
  run.insertAdjacentElement('afterend',track);draw([],0,0);return true
 }
 function fill(r,p,parent,full){
@@ -607,33 +608,131 @@ function render(){
  let l;try{l=last}catch{}
  let currentMatch=l&&r&&l.cfg?.date===r.date&&l.cfg?.venue===r.venue&&String(l.cfg?.race)===String(r.race)&&JSON.stringify(l.cfg.horses.map(h=>String(h.no)).sort())===JSON.stringify(active(r));
  if(currentMatch&&l!==seen&&Array.isArray(l.visual_order)&&l.visual_order.length===l.cfg.horses.length){seen=l;shown=l;replay.disabled=false;animate(l)}
- else if(!currentMatch&&shown){cancelAnimationFrame(raf);shown=null;replay.disabled=true;caption.textContent='実行・再実行で、試行のうち1レースを再現します。';podium.replaceChildren();draw([],0,0)}
+ else if(!currentMatch&&shown){shown=null;seen=null;clear2('実行・再実行で、試行のうち1レースを再現します。')}
 }
-const colors=['#f4f4ee','#222935','#e96760','#4387df','#ecc94b','#53ad70','#ef9950','#eb80b4'];
-function at(h,t){
- if(Array.isArray(h.splits)&&h.splits.length===5&&Number.isFinite(h.finish)){
-  const elapsed=t*h.finish;
-  for(let i=1;i<=4;i++)if(elapsed<=h.splits[i])return ((i-1)+(elapsed-h.splits[i-1])/(h.splits[i]-h.splits[i-1]))/4;
-  return 1
+/* KeibaAI 2D stadium replay v1: visualizes the worker's first trial only. */
+const PALETTE=['#f5f4ed','#202832','#e45651','#4789ed','#efc74e','#53b77f','#f29343','#e28abd'];
+const W2=960,H2=540,cx1=244,cx2=716,cy=265,R=148,half=58,L=2*(cx2-cx1)+2*Math.PI*R,finishX=585,offset=finishX-cx1;
+let play=null,controls2=null,board2=null,phase2=null,remain2=null,pace2=null,progress2=null,camera2='auto',speed2=1;
+const clamp2=(x,a,b)=>Math.max(a,Math.min(b,x));
+function point2(p,lane=0){
+ let s=((p*L+offset)%L+L)%L, d=cx2-cx1, rr=R+lane;
+ if(s<=d)return {x:cx1+s,y:cy+rr,a:0};
+ s-=d;
+ if(s<=Math.PI*R){let a=Math.PI/2-s/R;return{x:cx2+rr*Math.cos(a),y:cy+rr*Math.sin(a),a:a-Math.PI/2}}
+ s-=Math.PI*R;
+ if(s<=d)return {x:cx2-s,y:cy-rr,a:Math.PI};
+ s-=d;let a=-Math.PI/2-s/R;return{x:cx1+rr*Math.cos(a),y:cy+rr*Math.sin(a),a:a-Math.PI/2}
+}
+function splitProgress2(s,t){
+ if(t<=0)return 0;
+ for(let i=1;i<=4;i++)if(t<s[i])return ((i-1)+(t-s[i-1])/(s[i]-s[i-1]))/4;
+ return 1
+}
+function validTrial2(l){
+ if(!l||!Array.isArray(l.cfg?.horses)||!Array.isArray(l.visual_order)||l.cfg.horses.length!==l.visual_order.length||!l.visual_splits)return null;
+ const order=l.visual_order.map(String),hs=l.cfg.horses;
+ if(new Set(order).size!==hs.length||new Set(hs.map(h=>String(h.no))).size!==hs.length)return null;
+ let out=[];
+ for(const h of hs){
+  const id=String(h.no),rank=order.indexOf(id),s=l.visual_splits[id];
+  if(rank<0||!Array.isArray(s)||s.length!==5||s[0]!==0||!s.every((v,i)=>Number.isFinite(v)&&(i===0||v>s[i-1])))return null;
+  out.push({...h,rank,splits:s,finish:s[4]})
  }
- return Math.max(0,Math.min(1,t*(1-h.rank*.012)))
+ const sorted=out.slice().sort((a,b)=>a.rank-b.rank);
+ if(sorted.some((h,i)=>i&&h.finish<sorted[i-1].finish))return null;
+ return out.sort((a,b)=>Number(a.no)-Number(b.no)).map((h,i)=>({...h,lane:out.length>1?-43+86*i/(out.length-1):0}))
+}
+function currentOrder2(hs,t){
+ return hs.map(h=>({...h,p:splitProgress2(h.splits,t),done:t>=h.finish})).sort((a,b)=>a.done&&b.done?a.rank-b.rank:a.done?-1:b.done?1:b.p-a.p||Number(a.no)-Number(b.no))
+}
+function horseColor2(h){const f=Number(h.frame??h.waku??h.gate);return Number.isInteger(f)&&f>=1&&f<=8?PALETTE[f-1]:PALETTE[(Number(h.no)-1)%8]||PALETTE[0]}
+function oval2(c,r){
+ c.beginPath();c.moveTo(cx1,cy+r);c.lineTo(cx2,cy+r);c.arc(cx2,cy,r,Math.PI/2,-Math.PI/2,true);c.lineTo(cx1,cy-r);c.arc(cx1,cy,r,-Math.PI/2,-3*Math.PI/2,true);c.closePath();
+}
+function drawTrack2(c){
+ c.fillStyle='#365e42';c.fillRect(0,0,W2,H2);
+ for(let i=0;i<W2;i+=48){c.fillStyle=i%96===0?'#ffffff06':'#00000005';c.fillRect(i,0,48,H2)}
+ oval2(c,R);c.lineWidth=half*2+12;c.strokeStyle='#e7dfc4';c.stroke();
+ oval2(c,R);c.lineWidth=half*2;c.strokeStyle='#b89266';c.stroke();
+ oval2(c,R);c.lineWidth=half*2-7;c.strokeStyle='#c9a77d';c.stroke();
+ for(let j=0;j<5;j++){oval2(c,R-40+j*20);c.lineWidth=1;c.strokeStyle='#97755038';c.stroke()}
+ for(let i=0;i<4;i++){const p=point2(i/4,-half),q=point2(i/4,half);c.beginPath();c.moveTo(p.x,p.y);c.lineTo(q.x,q.y);c.strokeStyle='#f6e9cc99';c.lineWidth=2;c.stroke()}
+ for(let i=0;i<12;i++){c.fillStyle=i%2?'#faf7e9':'#24292c';c.fillRect(finishX-5,cy+R-half+i*2*half/12,10,2*half/12)}
+ c.textAlign='center';c.font='bold 16px system-ui';c.fillStyle='#f0f4e7';c.fillText('START / GOAL',finishX,cy+R+half+28);
+ c.textAlign='center';c.font='14px system-ui';c.fillStyle='#d9e6d1';c.fillText('模式コース • 区間計算リプレイ',480,cy-15);
+ c.font='bold 24px system-ui';c.fillStyle='#eef5de';c.fillText(play?play.label:'KEIBA AI',480,cy+16);
+ c.font='16px system-ui';c.fillStyle='#d9e6d1';c.fillText(play?(play.distance?play.distance+' m':'距離未設定')+'  /  '+play.pace+'ペース':'シミュレーション実行待ち',480,cy+43);
+}
+function drawHorse2(c,h,p,t,n){
+ const q=point2(p,h.lane),col=horseColor2(h),size=n>16?.70:n>10?.85:1;
+ c.save();c.translate(q.x,q.y);c.rotate(q.a);c.scale(size,size);
+ // Original overhead horse silhouette, legs animated without changing physical progress.
+ c.fillStyle='#3c281f44';c.beginPath();c.ellipse(-1,3,20,8,0,0,Math.PI*2);c.fill();
+ const coat=['#75462e','#302b28','#9a6746','#594134'][Number(h.no)%4]||'#75462e';
+ const stride=Math.sin(t*0.42+Number(h.no)*1.7)*4;
+ c.strokeStyle=coat;c.lineWidth=3;c.lineCap='round';
+ for(const [x,y,k] of [[-7,-5,1],[-7,5,-1],[9,-5,-1],[9,5,1]]){c.beginPath();c.moveTo(x,y);c.lineTo(x+stride*k,y*1.55);c.stroke()}
+ c.fillStyle=coat;c.beginPath();c.ellipse(0,0,15,6,0,0,Math.PI*2);c.fill();c.beginPath();c.ellipse(13,0,7,4,0,0,Math.PI*2);c.fill();
+ c.strokeStyle='#2e231d';c.lineWidth=3;c.beginPath();c.moveTo(-13,0);c.lineTo(-20,Math.sin(t*.22)*2);c.stroke();
+ c.fillStyle=col;c.fillRect(-5,-5,10,10);c.strokeStyle='#fafafa';c.lineWidth=1;c.strokeRect(-5,-5,10,10);c.fillStyle='#ddd8c6';c.beginPath();c.arc(4,0,3,0,Math.PI*2);c.fill();
+ c.restore();
+ c.font='bold '+(n>16?11:13)+'px system-ui';c.textAlign='center';c.textBaseline='middle';c.fillStyle=col;c.strokeStyle='#17222a';c.lineWidth=1.2;c.beginPath();c.arc(q.x,q.y-11,n>16?7:9,0,Math.PI*2);c.fill();c.stroke();c.fillStyle=col===PALETTE[1]?'white':'#171e23';c.fillText(h.no,q.x,q.y-10.5);c.textBaseline='alphabetic'
 }
 function draw(hs,t,distance){
- let c=canvas.getContext('2d'),W=canvas.width,H=canvas.height; c.clearRect(0,0,W,H);c.fillStyle='#254b37';c.fillRect(0,0,W,H);
- let top=54,bottom=H-32; c.fillStyle='#ac835b';c.fillRect(20,top,W-40,bottom-top);c.strokeStyle='#f5e6c8';c.lineWidth=5;
- for(let y of [top,bottom]){c.beginPath();c.moveTo(20,y);c.lineTo(W-20,y);c.stroke()}
- let x0=85,x1=W-90;c.lineWidth=1;c.strokeStyle='#e8d5af77';
- for(let i=1;i<4;i++){let x=x0+(x1-x0)*i/4;c.beginPath();c.moveTo(x,top);c.lineTo(x,bottom);c.stroke()}
- for(let i=0;i<10;i++){c.fillStyle=i%2?'#fff':'#252525';c.fillRect(x1,top+i*(bottom-top)/10,7,(bottom-top)/10)}
- c.fillStyle='#e6f6e9';c.font='bold 17px system-ui';c.fillText(distance?Math.round(distance*t)+' / '+distance+' m':'スタート',25,28);c.fillText('GOAL',W-100,28);
- let n=Math.max(1,hs.length),step=(bottom-top-20)/n,sz=Math.max(13,Math.min(26,step+5));
- hs.forEach((h,i)=>{let y=top+10+step*(i+.5),p=at(h,t),x=x0+(x1-x0)*p;c.font=sz+'px system-ui';c.fillText('🐎',x-sz/2,y+sz/3);c.fillStyle=colors[(h.no-1)%8];c.beginPath();c.arc(Math.max(17,x-23),y,Math.min(10,step/2),0,Math.PI*2);c.fill();c.fillStyle=(h.no-1)%8===1?'white':'#111';c.font='bold '+Math.max(9,Math.min(13,step))+'px system-ui';c.textAlign='center';c.fillText(h.no,Math.max(17,x-23),y+4);c.textAlign='left'})
+ const c=canvas.getContext('2d');if(!c)return;
+ c.clearRect(0,0,W2,H2);
+ const ordered=currentOrder2(hs,t),running=ordered.filter(h=>!h.done);
+ const leader=ordered[0],zoom=leader&&leader.p>=.75&&camera2==='auto'&&running.length||leader&&camera2==='close'&&running.length;
+ c.save();
+ if(zoom){const target=point2((running[0]||leader).p,0),scale=1.48;const tx=clamp2(W2/2-target.x*scale,W2-W2*scale,0),ty=clamp2(H2/2-target.y*scale,H2-H2*scale,0);c.translate(tx,ty);c.scale(scale,scale)}
+ drawTrack2(c);
+ for(const h of running.slice().reverse())drawHorse2(c,h,h.p,t,hs.length);
+ c.restore();
 }
-function animate(l){cancelAnimationFrame(raf);let r=selected(),rank=new Map(l.visual_order.map((n,i)=>[String(n),i])),hs=l.cfg.horses.map(h=>({...h,rank:rank.get(String(h.no)),splits:l.visual_splits?.[h.no],finish:l.visual_splits?.[l.visual_order[0]]?.[4]}));if(hs.some(h=>h.rank===undefined))return;
- let distance=Number(r?.distance)||0;canvas.height=Math.max(300,hs.length*25+86);podium.replaceChildren();caption.textContent=l.cfg.venue+' '+l.cfg.race+'R｜同一試行・走行中';let begin=performance.now(),duration=9500;
- function frame(now){let t=Math.min(1,(now-begin)/duration);draw(hs,t,distance);let lead=[...hs].sort((a,b)=>at(b,t)-at(a,t)).slice(0,3);caption.textContent=l.cfg.venue+' '+l.cfg.race+'R｜'+(l.visual_pace||'')+'ペース｜'+(t===1?'ゴール':t<.18?'スタート':t<.7?'中盤':'最後の直線')+'　'+lead.map(h=>h.no+'番').join(' → ');if(t<1)raf=requestAnimationFrame(frame);else{for(let h of [...hs].sort((a,b)=>a.rank-b.rank).slice(0,3))podium.append(E('span',(h.rank+1)+'着 '+h.no+' '+h.name));caption.textContent='ゴール｜50万回等のうちの1試行（最頻結果ではありません）'}}
- raf=requestAnimationFrame(frame)
+function setup2(){
+ const controls=E('div',undefined,'k2-controls');controls2=controls;
+ const pause=E('button','一時停止');pause.type='button';pause.disabled=true;pause.onclick=()=>{if(!play||play.done)return;play.paused=!play.paused;pause.textContent=play.paused?'再開':'一時停止';if(!play.paused){play.clock=null;raf=requestAnimationFrame(tick2)}else cancelAnimationFrame(raf)};
+ const speed=E('select');speed.setAttribute('aria-label','再生速度');for(const x of [.5,1,2,4]){const o=E('option',x+'倍速');o.value=x;speed.append(o)}speed.value='1';speed.onchange=()=>speed2=Number(speed.value);
+ const cam=E('select');cam.setAttribute('aria-label','カメラ');for(const [v,n] of [['auto','終盤自動ズーム'],['all','全体コース'],['close','先頭アップ']]){const o=E('option',n);o.value=v;cam.append(o)}cam.onchange=()=>{camera2=cam.value;if(play)draw(play.hs,play.t,play.distance)};
+ const run2=E('button','新しい試行を実行');run2.type='button';run2.onclick=()=>document.getElementById('run')?.click();
+ controls.append(replay,pause,speed,cam,run2);controls._pause=pause;
+ const hud=E('div',undefined,'k2-hud');phase2=E('strong','START');remain2=E('strong','—');pace2=E('strong','—');for(const [label,e] of [['区間',phase2],['残り距離',remain2],['ペース',pace2]]){const a=E('div');a.append(E('small',label),e);hud.append(a)}
+ progress2=E('progress');progress2.max=1;progress2.value=0;progress2.setAttribute('aria-label','レース進行状況');
+ board2=E('div',undefined,'k2-board');board2.setAttribute('aria-label','現在順位');
+ return [hud,progress2,canvas,caption,controls,board2,podium]
 }
+function paint2(){
+ if(!play)return;
+ const order=currentOrder2(play.hs,play.t),lead=order[0],p=lead?.p||0,finished=order.filter(h=>h.done).length;
+ phase2.textContent=play.done?'ゴール':finished?'ゴール通過中':p<.25?'序盤':p<.5?'中盤':p<.75?'勝負所':'最終区間';
+ remain2.textContent=play.distance?Math.max(0,Math.ceil(play.distance*(1-p)))+' m':Math.round((1-p)*100)+'%';
+ pace2.textContent=play.pace;progress2.value=p;
+ draw(play.hs,play.t,play.distance);
+ const sig=order.map(h=>h.no+':'+h.done).join(',');
+ if(sig!==play.sig){play.sig=sig;board2.replaceChildren();for(const [i,h] of order.entries()){const row=E('div',undefined,'k2-rank'),num=E('span',String(h.no),'k2-number');num.style.background=horseColor2(h);num.style.color=horseColor2(h)===PALETTE[1]?'white':'#14202b';row.append(E('b',String(i+1)),num,E('span',h.name||'馬 '+h.no),E('small',h.done?'入線':'走行中'));board2.append(row)}}
+}
+function tick2(now){
+ if(!play||play.paused||play.done)return;
+ if(play.clock!==null)play.t=Math.min(play.max,play.t+Math.min(100,now-play.clock)*play.max/14000*speed2);
+ play.clock=now;play.done=play.t>=play.max;paint2();
+ if(!play.done)raf=requestAnimationFrame(tick2);else{
+  controls2._pause.disabled=true;controls2._pause.textContent='一時停止';
+  podium.replaceChildren();for(const h of play.hs.slice().sort((a,b)=>a.rank-b.rank).slice(0,3))podium.append(E('span',(h.rank+1)+'着 '+h.no+' '+h.name));
+  caption.textContent='ゴール｜同じモンテカルロ試行の結果。最頻着順ではありません。'
+ }
+}
+function clear2(message){
+ cancelAnimationFrame(raf);play=null;controls2._pause.disabled=true;controls2._pause.textContent='一時停止';replay.disabled=true;phase2.textContent='START';remain2.textContent='—';pace2.textContent='—';progress2.value=0;board2.replaceChildren();podium.replaceChildren();caption.textContent=message;draw([],0,0)
+}
+function animate(l){
+ cancelAnimationFrame(raf);const hs=validTrial2(l);
+ if(!hs){clear2('区間計算データ未取得。実行・再実行してください。');return}
+ const distance=Number(l.cfg.distance);
+ play={hs,t:0,max:Math.max(...hs.map(h=>h.finish)),label:l.cfg.venue+' '+l.cfg.race+'R',distance:Number.isFinite(distance)&&distance>0?distance:0,pace:l.visual_pace||'不明',clock:null,paused:false,done:false,sig:null};
+ replay.disabled=false;controls2._pause.disabled=false;controls2._pause.textContent='一時停止';podium.replaceChildren();caption.textContent=play.label+'｜'+Number(l.n||l.cfg.n||0).toLocaleString()+'試行のうち1試行';paint2();raf=requestAnimationFrame(tick2)
+}
+
 render();setInterval(render,600);document.addEventListener('change',()=>setTimeout(render,30));
 })();
 
