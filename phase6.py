@@ -262,3 +262,7 @@ process = _wrap_auto_preview(process)
 # KeibaAI balanced raceflow-v2
 from raceflow import wrap_review as _wrap_raceflow_review
 process = _wrap_raceflow_review(process, simulate)
+
+# KeibaAI verified-grade-v1 integration
+from reliability import wrap as _wrap_reliability
+process = _wrap_reliability(process)
