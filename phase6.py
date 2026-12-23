@@ -127,6 +127,9 @@ def simulate(r,scale=1.,n=500000,seed=1):
  visual=n>=100000
  if visual:
   exact=np.zeros(m*m,dtype=np.int64); trio=np.zeros(m*m*m,dtype=np.int64); triple=trio.copy()
+ repeated=n==500000 and not r.get('_raceflow_old')
+ if repeated:
+  groups=[]; previous=(wins.copy(),pairs.copy(),wide.copy())
  for i in range(0,n,20000):
   b=min(n-i,20000); v=-(flow_times_v1(scores,noise,styles,rng,b,r.get('distance',1400)) if r.get('_raceflow_old') else flow_times(scores,noise,styles,rng,b,r.get('distance',1400),profiles=[h.get('raceflow_profile',{}) for h in hs]))
   top=np.argsort(-v,axis=1)[:,:3]; wins+=np.bincount(top[:,0],minlength=m)
@@ -137,6 +140,10 @@ def simulate(r,scale=1.,n=500000,seed=1):
   for a,c in [(0,1),(0,2),(1,2)]:
    x=np.minimum(top[:,a],top[:,c]); y=np.maximum(top[:,a],top[:,c]); z=np.bincount(x*m+y,minlength=m*m).reshape(m,m); wide+=z
    if c==1:pairs+=z
+  if repeated and (i+b)%100000==0:
+   totals=(wins.copy(),pairs.copy(),wide.copy())
+   groups.append(tuple((x-y)/100000 for x,y in zip(totals,previous)))
+   previous=totals
  def entries(mat): return [{'pair':f'{min(hs[i]["no"],hs[j]["no"])}-{max(hs[i]["no"],hs[j]["no"])}','p':int(mat[i,j])/n} for i in range(m) for j in range(i+1,m)]
  p=entries(pairs); q=entries(wide); wp={str(h['no']):int(wins[i])/n for i,h in enumerate(hs)}; peak=max(wp.values()); best=max(x['p'] for x in p); cov=r.get('coverage',0); stars=1+sum(best>=x for x in (.18,.30,.45,.60)); grade='B' if cov>=.8 else 'C' if cov>=.55 else 'D'
  out=dict(trials=n,seed=seed,win=wp,pair=p,wide=q,stars=stars,grade=grade,coverage=cov,scale=scale)
@@ -151,7 +158,19 @@ def simulate(r,scale=1.,n=500000,seed=1):
     rows.append({'pair':'-'.join(map(str,nums)),'p':int(mat[idx])/n})
    return rows
   out['visual_extra']={'exacta':top_entries(exact,2,True),'trio':top_entries(trio,3,False),'trifecta':top_entries(triple,3,True)}
- out['engine_version']='raceflow-v1' if r.get('_raceflow_old') else 'raceflow-v2'
+ if repeated and len(groups)==5:
+  data={'win':{},'pair':{},'wide':{}}
+  for i,h in enumerate(hs):
+   data['win'][str(h['no'])]=_repeat_grade([float(g[0][i]) for g in groups],cov)
+  for kind,idx,rows in [('pair',1,p),('wide',2,q)]:
+   keep={x['pair'] for x in sorted(rows,key=lambda x:-x['p'])[:3]}
+   if kind=='wide':keep.update(x['pair'] for x in rows if x['p']>=.7)
+   for i in range(m):
+    for j in range(i+1,m):
+     key=f"{min(hs[i]['no'],hs[j]['no'])}-{max(hs[i]['no'],hs[j]['no'])}"
+     if key in keep:data[kind][key]=_repeat_grade([float(g[idx][i,j]) for g in groups],cov)
+  out['repeat_stability']=data
+ out['engine_version']='raceflow-v1' if r.get('_raceflow_old') else 'raceflow-v2' 
  return out
 def payouts(raw):
  out={}
@@ -266,3 +285,43 @@ process = _wrap_raceflow_review(process, simulate)
 # KeibaAI verified-grade-v1 integration
 from reliability import wrap as _wrap_reliability
 process = _wrap_reliability(process)
+
+
+# KeibaAI repeat simulation grades v1
+def _repeat_grade(values,cov):
+ lo,hi=min(values),max(values)
+ spread=hi-lo
+ if lo>=.80 and cov>=.90 and spread<=.02: g='S'
+ elif lo>=.70 and cov>=.80 and spread<=.02: g='A'
+ elif lo>=.55 and cov>=.65 and spread<=.03: g='B'
+ elif lo>=.35 and cov>=.50 and spread<=.05: g='C'
+ else: g='D'
+ return {'grade':g,'p':float(sum(values)/len(values)), 'min':float(lo),'max':float(hi),'batches':len(values),'n_each':100000}
+
+def _repeat_publish(original):
+ def process(races,current,history,now,raw,history_dir,state_path):
+  summary=original(races,current,history,now,raw,history_dir,state_path)
+  try:
+   ledger=json.loads(Path(state_path).read_text(encoding='utf-8')).get('forecasts',{})
+   count=0
+   for r in races:
+    f=ledger.get(rid(r),{}); p=r.get('auto_preview')
+    if r.get('completed') or f.get('at')!=now.isoformat() or f.get('engine_version')!='raceflow-v2':continue
+    if datetime.fromisoformat(f['start'])<=datetime.now(now.tzinfo):continue
+    data=f.get('repeat_stability')
+    if not isinstance(data,dict):continue
+    if not r.get('analysis') or set(f.get('win',{}))!={str(h['no']) for h in r['horses'] if not h.get('cancelled')}:continue
+    r['repeat_stability']=data
+    count+=1
+    if not isinstance(p,dict) or p.get('at')!=f['at']:continue
+    for category in ('horses','bets','outsiders'):
+     for x in p.get(category,[]):
+      z=data.get(x.get('kind'),{}).get(x.get('key'))
+      if z and abs(z['p']-x['p'])<1e-9:x['repeat_grade']=z
+   summary['repeat_simulation']={'races':count,'batches':5,'n_each':100000,'note':'暫定評価。モデル内の標本安定性のみ。実測検証A/Sとは別。'}
+   print('REPEAT SIMULATION:',count,'races',flush=True)
+  except Exception as e:
+   print('REPEAT SIMULATION unavailable:',type(e).__name__,flush=True)
+  return summary
+ return process
+process=_repeat_publish(process)

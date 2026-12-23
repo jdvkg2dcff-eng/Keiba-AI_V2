@@ -568,11 +568,17 @@ function preview(r){
 // KeibaAI verified grade display v1
 // KeibaAI reference forecast restored v1
 function evidenceText(x){
- const e=x?.evidence;
- if(!e||e.version!=='verified-grade-v1')return '検証待ち';
+ const z=x?.repeat_grade,e=x?.evidence;
+ if(z&&!(e?.version==='verified-grade-v1'&&['A','S'].includes(x.grade)))return '10万回×5組：'+pct(z.min)+'〜'+pct(z.max)+' ／ 実績検証は継続中';
+ if(!e||e.version!=='verified-grade-v1')return '実績検証待ち';
  return e.n?'同場・同券種・同確率帯 '+e.hits+'/'+e.n+'件（'+pct(e.rate)+'）／95%下限 '+pct(e.lower95)+'／'+e.days+'日':'同条件の検証データなし'
 }
-function displayGrade(x){return x?.evidence?.version==='verified-grade-v1'?x.grade:'WAIT'}
+// KeibaAI provisional simulation display v1
+function displayGrade(x){
+ if(x?.evidence?.version==='verified-grade-v1'&&['A','S'].includes(x.grade))return '検証済 '+x.grade;
+ if(x?.repeat_grade)return '暫定 '+x.repeat_grade.grade;
+ return ['win','wide','pair'].includes(x?.kind)?'再試行待ち':'対象外';
+}
 function line(t,r,x){let row=E('div',undefined,'kv-line');let desc=x.key.split('-').map(n=>{let h=r.horses.find(h=>String(h.no)===n);return n+' '+(h?.name||'')}).join(' ／ ');const left=E('div',t+' '+desc);left.append(E('p',evidenceText(x),'kv-muted'));row.append(left,E('strong',pct(x.p)+'　'+displayGrade(x),'kv-grade'));return row}
 let host,detail,all,filter,lastSig='',track,canvas,caption,podium,replay,raf=0,shown=null,seen=null;
 function make(){
@@ -582,7 +588,7 @@ function make(){
  host=E('section');host.id='keiba-auto-preview';let style=E('style');
  style.textContent='#keiba-auto-preview .kv-line{display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid #405166;padding:9px 0;font-size:14px}#keiba-auto-preview .kv-grade{white-space:nowrap;color:#8ee0c3}#keiba-auto-preview .kv-muted,#keiba-track .kv-muted{color:#b8c6d6;font-size:13px;line-height:1.65}#keiba-auto-preview details{margin:8px 0;background:#243547;padding:12px;border-radius:9px}#keiba-auto-preview summary{cursor:pointer}#keiba-track canvas{width:100%;display:block;background:#24432f;border-radius:10px;margin:12px 0}#keiba-track .kv-podium{display:flex;flex-wrap:wrap;gap:8px}#keiba-track .kv-podium span{background:#31485b;padding:8px;border-radius:8px}';
  style.textContent+="#keiba-track .k2-hud{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}\n#keiba-track .k2-hud>div{background:#253849;padding:9px 6px;border-radius:8px;text-align:center}\n#keiba-track .k2-hud small{display:block;color:#b8c6d6;font-size:11px}\n#keiba-track .k2-hud strong{display:block;color:#f0eee7;font-size:clamp(13px,3.7vw,19px)}\n#keiba-track progress{width:100%;height:8px;accent-color:#87d8af}\n#keiba-track canvas{width:100%;max-width:100%;height:auto;display:block;background:#365e42;border-radius:10px;margin:10px 0}\n#keiba-track .k2-controls{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}\n#keiba-track .k2-controls button,#keiba-track .k2-controls select{font-size:13px;min-height:40px;padding:7px 10px}\n#keiba-track .k2-board{display:grid;gap:3px;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));margin-bottom:12px}\n#keiba-track .k2-rank{background:#253849;border-radius:6px;padding:6px;display:grid;grid-template-columns:18px 23px minmax(0,1fr) auto;gap:6px;align-items:center;font-size:13px}\n#keiba-track .k2-rank span:nth-child(3){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n#keiba-track .k2-rank small{font-size:10px;color:#c0cdd8}\n#keiba-track .k2-number{border-radius:4px;text-align:center;padding:3px 0;font-weight:bold}\n";
- host.append(style,E('h2','自動予想（参考）'),E('p','全レースの発走前に保存した参考予測。WAITは未検証・対象外など。検証済みの厳選A/Sとは別です。参考確率は的中を保証しません。','kv-muted'));
+ host.append(style,E('h2','自動予想（暫定評価）'),E('p','暫定評価は50万回を10万回×5組に分け、最低確率・ばらつき・能力データ充足率で判定。暫定S/Aは実測的中率ではありません。検証済みA/Sと日別集計は別途継続します。','kv-muted'));
  detail=E('div');host.append(detail,E('h3','本日の全レース（発走前）'));
  filter=E('select');for(let [v,t] of [['all','全レース'],['hole','穴・大穴候補あり']]){let o=E('option',t);o.value=v;filter.append(o)}filter.onchange=()=>{lastSig='';render()};all=E('div');host.append(filter,all);a.insertAdjacentElement('beforebegin',host);
  track=E('section');track.id='keiba-track';track.append(E('h2','3D レースシミュレーション'));
@@ -870,7 +876,7 @@ function collect(r){
  };
  const wide=get('wide',3),pair=get('pair',1);
  if(!wide||!pair)return null;
- return [...wide.entries()].filter(([k,x])=>x.p>=.7).map(([k,x])=>({key:k,wide:x.p,pair:pair.get(k).p,horses:x.ns.map(no=>({no,name:hs.get(no).name||'',win:w[no]}))})).sort((a,b)=>b.wide-a.wide)
+ return [...wide.entries()].filter(([k,x])=>x.p>=.7).map(([k,x])=>({key:k,wide:x.p,repeat:r.repeat_stability?.wide?.[k],pair:pair.get(k).p,horses:x.ns.map(no=>({no,name:hs.get(no).name||'',win:w[no]}))})).sort((a,b)=>b.wide-a.wide)
 }
 const kinds={win:'単勝',pair:'馬連',wide:'ワイド',exacta:'馬単',trio:'三連複',trifecta:'三連単'};
 // KeibaAI verified-only display v1
@@ -943,7 +949,7 @@ function build(){
  if(!a)return false;
  host=el('section');host.id='keiba-qualifying-panel';
  const css=el('style');css.textContent='#p6all,#keiba-uncertainty{display:none!important}#keiba-qualifying-panel .kw-card{background:#243548;border:1px solid #45596c;border-radius:10px;padding:12px;margin:10px 0}#keiba-qualifying-panel .kw-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}#keiba-qualifying-panel .kw-prob{color:#82e2c3;font-weight:700;white-space:nowrap}#keiba-qualifying-panel .kw-item{border-top:1px solid #45596c;padding:10px 0}#keiba-qualifying-panel .kw-muted{font-size:13px;color:#b7c9dc}#keiba-qualifying-panel .kw-win{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-top:8px}';
- host.append(css,el('h2','参考：ワイド推定70%以上'),el('small','発走前のモデル推定確率。ワイド70%以上のみ抽出し、対象2頭の馬連・単勝確率を表示します。未検証も含む参考値であり、検証済みのA/Sとは別です。'));
+ host.append(css,el('h2','参考：ワイド推定70%以上'),el('small','発走前のモデル推定確率。ワイド70%以上のみ抽出し、対象2頭の馬連・単勝確率を表示します。暫定S：全5組80%以上・差2ポイント以内・能力充足90%以上。暫定A：全5組70%以上・差2ポイント以内・能力充足80%以上。検証済みA/Sとは別です。'));
  summary=el('p',undefined,'kw-muted');list=el('div');host.append(summary,list);
  a.insertAdjacentElement('beforebegin',host);
  recHost=el('section');recHost.id='keiba-as-panel';
@@ -970,7 +976,9 @@ function render(){
   head.append(el('strong',r.venue+' '+r.race+'R'),el('span',time,'kw-muted'));c.append(head);
   for(const x of rows){
    const item=el('div',undefined,'kw-item'),line=el('div',undefined,'kw-row'),p=el('div',undefined,'kw-row');
-   line.append(el('strong','ワイド '+x.key),el('span',pct(x.wide),'kw-prob'));
+   const z=x.repeat&&Math.abs(x.repeat.p-x.wide)<1e-7?x.repeat:null;
+   line.append(el('strong','ワイド '+x.key),el('span',pct(x.wide)+(z?' ／ 暫定 '+z.grade:' ／ 再試行待ち'),'kw-prob'));
+   if(z)item.append(el('small','5組の範囲 '+pct(z.min)+'〜'+pct(z.max),'kw-muted'));
    p.append(el('span','馬連 '+x.key),el('strong',pct(x.pair)));
    item.append(line,p);
    const win=el('div',undefined,'kw-win');
