@@ -325,3 +325,11 @@ def _repeat_publish(original):
   return summary
  return process
 process=_repeat_publish(process)
+
+# KeibaAI class-group integration v1
+from class_groups import safe_apply as _class_group_apply
+_class_group_original_enhance = enhance
+def enhance(races,current,history,now):
+    result = _class_group_original_enhance(races,current,history,now)
+    _class_group_apply(races,current,history,now)
+    return result
