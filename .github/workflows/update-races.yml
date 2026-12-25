@@ -15,6 +15,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   update:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -41,10 +43,17 @@ jobs:
       - name: Prepare video AI observations
         run: python -u video_bridge.py
 
+      # KeibaAI V3 durable archive v1
+      - name: Restore V3 durable state
+        continue-on-error: true
+        run: python -u keiba_v3_archive.py restore
       - run: python -u update.py
         env:
           NAR_USE_AUTHORIZED: ${{ vars.NAR_USE_AUTHORIZED }}
           CONDITION_FEED_FILE: video_ai/condition_feed.json
+      - name: Save V3 durable state
+        continue-on-error: true
+        run: python -u keiba_v3_archive.py backup
       - name: Daily accuracy report (JST)
         if: ${{ success() }}
         continue-on-error: true

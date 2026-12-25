@@ -1170,4 +1170,52 @@ setInterval(draw,1500);draw();
 })();
 
 </script>
+
+<script>
+// KeibaAI V3 prospective panel v1
+(function(){
+'use strict';
+const E=(t,s)=>{const e=document.createElement(t);if(s!=null)e.textContent=s;return e},fmt=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'未検証';
+let host,last='',raf=0,stats=null,statsAt=0;
+const names={win:'単勝',pair:'馬連',wide:'ワイド',base:'従来',ability:'能力',course:'コース',condition:'状態',flow:'展開',ensemble:'統合'};
+function animate(c,x){
+ cancelAnimationFrame(raf);const ctx=c.getContext('2d');const t0=performance.now(),dur=14500;
+ const max=Math.max(...x.times.map(z=>z[5]));const min=Math.min(...x.times.map(z=>z[5]));
+ const colors=['#eff6ff','#ef4444','#60a5fa','#facc15','#22c55e','#c084fc','#fb923c','#9ca3af','#0ea5e9','#f472b6'];
+ function frame(now){
+  const t=Math.min(1,(now-t0)/dur)*max, W=c.width,H=c.height;
+  ctx.fillStyle='#102519';ctx.fillRect(0,0,W,H);
+  // Perspective track: projected six sectors. 3D-inspired, not exact track geometry.
+  const project=(p,l)=>{let z=.45+.55*p;return [W*.11+W*.78*p+(l-.5)*W*.12*(1-p),H*.27+H*.6*p+(l-.5)*H*.25*z,z]};
+  for(let j=0;j<10;j++){let a=project(0,j/10),b=project(1,j/10);ctx.strokeStyle=j===0||j===9?'#f6eddc':'#9c8b66';ctx.lineWidth=j===0||j===9?3:1;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}
+  const loc=x.times.map((a,i)=>{let j=a.findIndex(y=>y>t);let p=j<0?1:(j+(t-(j?a[j-1]:0))/(a[j]-(j?a[j-1]:0)))/6;return {i,p,loc:project(p,(i+.5)/x.nos.length)}});
+  loc.sort((a,b)=>a.loc[1]-b.loc[1]);
+  for(const o of loc){let [px,py,z]=o.loc;ctx.fillStyle='#30261e';ctx.beginPath();ctx.ellipse(px,py,15*z+5,6*z+2,0,0,Math.PI*2);ctx.fill();ctx.fillStyle=colors[o.i%colors.length];ctx.beginPath();ctx.arc(px,py-7*z,9*z+4,0,Math.PI*2);ctx.fill();ctx.fillStyle='#111827';ctx.font='bold '+Math.round(10*z+7)+'px sans-serif';ctx.textAlign='center';ctx.fillText(x.nos[o.i],px,py-3*z)}
+  ctx.fillStyle='#f1f5f9';ctx.textAlign='left';ctx.font='16px sans-serif';ctx.fillText('展開モデルの1試行 ／ '+Math.round(100*Math.min(1,t/max))+'%',15,22);
+  if(t<max)raf=requestAnimationFrame(frame);else{ctx.fillText('着順：'+x.nos.map((n,i)=>[n,x.times[i][5]]).sort((a,b)=>a[1]-b[1]).map(a=>a[0]).join(' → '),15,H-10)}
+ }
+ raf=requestAnimationFrame(frame);
+}
+function render(){
+ let r;try{r=typeof current==='function'?current():null}catch{}if(!r)return;
+ if(!host){const anchor=document.getElementById('keiba-performance')||document.getElementById('p6meta')?.closest('section')||document.getElementById('raceMeta')?.closest('section')||document.querySelector('main section')||document.querySelector('section');if(!anchor)return;host=E('section');host.id='keiba-v3-panel';anchor.after(host)}
+ let v=r.keiba_v3,sig=JSON.stringify([r.date,r.venue,r.race,v,stats?.keiba_v3?.saved,stats?.keiba_v3?.matched]);if(sig===last)return;last=sig;cancelAnimationFrame(raf);
+ host.replaceChildren(E('h2','KeibaAI V3 自己検証モデル'),E('p',r.date+' '+r.venue+' '+r.race+'R'));
+ const a=stats?.keiba_v3;if(a)host.append(E('p','保存 '+(a.saved??0)+'R／検証 '+(a.matched??0)+'R／'+(a.days??0)+'日／未照合 '+(a.unmatched??0)+'R'));
+ if(!v){host.append(E('p','発走前V3予測未取得・終了後は新規採点なし。従来予測は別欄を確認。'));return}
+ host.append(E('p','能力充足 '+fmt(v.coverage)+'／各候補 '+v.trials_each.toLocaleString()+'回／'+v.course),E('p','既存予測とは別枠。パドック・返し馬は未検証のため加算しません。'));
+ for(const [k,p] of Object.entries(v.picks)){
+   const e=p.evidence||{},d=E('details');d.append(E('summary',names[k]+' '+p.key+' ｜'+fmt(p.prob)+' ｜ '+p.grade),E('p','モデル：'+names[p.model]+' ／ '+p.scope+' ／一致 '+fmt(p.agreement)),E('p','過去の同確率帯（後日検証区間）：'+fmt(e.empirical)+' '+(e.hits??0)+'/'+(e.n??0)+'点、下限 '+fmt(e.lower)+'、校正 '+fmt(e.calibrated)));
+   for(const no of p.key.split('-')){d.append(E('strong',(v.marks[no]||'')+no+' '+(r.horses||[]).find(h=>String(h.no)===no)?.name));for(const n of v.notes[no]||[])d.append(E('p',n))}
+   for(const [m,x] of Object.entries(p.variants||{}))d.append(E('p',names[m]+'：'+x[0]+' '+fmt(x[1])));
+   host.append(d);
+ }
+ if(v.replay){let c=E('canvas');c.width=660;c.height=330;c.style.width='100%';c.style.borderRadius='8px';let b=E('button','V3 展開を再生');b.onclick=()=>animate(c,v.replay);host.append(E('h3','展開リプレイ（模式3D）'),E('p','6区間の仮想走行。実際のレース映像・走破時計ではありません。'),b,c);animate(c,v.replay)}
+ if(a?.audit){let d=E('details');d.append(E('summary','外れ要因候補・検証集計'));for(const [k,n] of Object.entries(a.audit.miss_flags||{}))d.append(E('p',k+'：'+n+'件（原因の断定ではない）'));for(const [k,z] of Object.entries(a.global||{}))d.append(E('p',names[k]+'：'+z.status+'／比較 '+z.test+'R'));host.append(d)}
+}
+async function tick(){if(Date.now()-statsAt>60000){statsAt=Date.now();try{let r=await fetch('data/stats.json?keibav3='+statsAt,{cache:'no-store'});if(r.ok)stats=await r.json()}catch{}}render()}
+setInterval(tick,1800);tick();
+})();
+
+</script>
 </html>

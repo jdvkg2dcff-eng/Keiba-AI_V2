@@ -211,5 +211,18 @@ def main():
     marker.write_text(json.dumps({"sent_at":now.isoformat()}),encoding="utf-8")
     print("Discord通知完了")
 
+# KeibaAI V3 daily inclusion v1
+_keiba_v3_old_format = format_report
+def format_report(*args, **kwargs):
+    text = _keiba_v3_old_format(*args, **kwargs)
+    try:
+        from keiba_v3 import report
+        from pathlib import Path
+        import json
+        x = json.loads(Path('data/stats.json').read_text(encoding='utf8'))
+        if x.get('keiba_v3'):text += '\n' + report(x)
+    except Exception:pass
+    return text
+
 if __name__=="__main__":
     main()
