@@ -1149,4 +1149,25 @@ setInterval(draw,1500);draw();
 })();
 
 </script>
+
+<script>
+// KeibaAI local vision shadow v1
+(function(){
+const E=(tag,t)=>{let e=document.createElement(tag);if(t!=null)e.textContent=t;return e};
+let host,last='';
+const states={WAIT_AUTHORIZED_FEED:'許諾済み映像データの配信元が未設定',DISABLED:'自動AI採点は無効',WAIT_AI_KEY:'OpenAI APIキー未設定',OBSERVATION_AVAILABLE:'観察値あり（対象レースの取得状況は下記）',NO_VERIFIED_SCORE:'馬番・区分・画質を満たす映像が未取得',FEED_OR_AI_ERROR:'映像取得またはAI処理に失敗'};
+function draw(){
+ let r;try{r=typeof current==='function'?current():null}catch{}if(!r)return;
+ if(!host){let anchor=document.getElementById('keiba-official-live')||document.getElementById('raceMeta')?.closest('section');if(!anchor)return;host=E('section');anchor.after(host)}
+ let horses=(r.horses||[]).filter(h=>!h.cancelled),state=r.vision_scoring_status||'WAIT_AUTHORIZED_FEED';
+ let sig=JSON.stringify([r.date,r.venue,r.race,state,horses.map(h=>[h.no,h.vision_scores])]);if(sig===last)return;last=sig;
+ host.replaceChildren(E('h2','パドック・返し馬 無料映像解析'),E('p',r.date+' '+r.venue+' '+r.race+'R'),E('p',states[state]||'未取得'));
+ let tab=E('table'),tr=E('tr');for(let l of ['馬','パドック','返し馬'])tr.append(E('th',l));tab.append(tr);
+ for(let h of horses){let tr=E('tr');tr.append(E('td',h.no+' '+h.name));for(let f of ['paddock','warmup']){let td=E('td'),v=h.vision_scores?.[f];if(v&&v.status==='PROVISIONAL'&&Number.isFinite(v.score)){let de=E('details');de.append(E('summary',v.score.toFixed(1)+'（動き参考点）'),E('p',v.evidence),E('p','解析充足度 '+v.quality+'／'+v.limitations));td.append(de)}else td.textContent='未取得';tr.append(td)}tab.append(tr)}
+ let wrap=E('div');wrap.className='scroll';wrap.append(tab);host.append(wrap,E('small','実映像の動きの規則性の参考点（35〜65点）。体調・歩様・競走能力の評価ではない。未検証のため自動予想には未反映。'));
+}
+setInterval(draw,1500);draw();
+})();
+
+</script>
 </html>
