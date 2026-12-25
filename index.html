@@ -1066,4 +1066,47 @@ setInterval(render,1500);render();
 })();
 
 </script>
+
+<script>
+// KeibaAI local preference learner v1
+(function(){
+'use strict';
+const W={recent:25,sp:10,klass:10,time:8,distance:10,jockey:8,pace:8,going:9,bias:5,gate:4,weight:3};
+const labels={recent:'近走',sp:'スピード',klass:'クラス',time:'持ち時計',distance:'距離',jockey:'騎手',pace:'展開',going:'馬場',bias:'バイアス',gate:'枠',weight:'馬体重'};
+const key='keiba-personal-preference-v1';let state={weights:{...W},choices:{}};let msg='',sig='',host;
+try{const raw=JSON.parse(localStorage.getItem(key)||'null');if(raw&&Object.keys(W).every(k=>Number.isFinite(raw.weights?.[k])&&raw.weights[k]>0)&&raw.choices&&typeof raw.choices==='object')state=raw}catch{}
+const E=(tag,t)=>{let e=document.createElement(tag);if(t!==undefined)e.textContent=t;return e};
+function persist(){try{localStorage.setItem(key,JSON.stringify(state));return true}catch{return false}}
+function eligible(r){if(!r||r.completed||r.date!==new Date(Date.now()+32400000).toISOString().slice(0,10))return false;let m=String(r.time??'').replace(':','').match(/^(\d{1,2})(\d{2})$/);return !!m&&Date.parse(r.date+'T'+m[1].padStart(2,'0')+':'+m[2]+':00+09:00')>Date.now()}
+function val(h,k){let x=h.ratings?.[k];return typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100?x:null}
+function score(h){return Object.keys(W).reduce((a,k)=>a+state.weights[k]*(val(h,k)??50),0)/Object.values(state.weights).reduce((a,b)=>a+b,0)}
+function learn(r,no){
+ if(!eligible(r))return;
+ const id=[r.date,r.venue,r.race].join('|');if(state.choices[id])return;
+ const active=r.horses.filter(h=>!h.cancelled),h=active.find(h=>String(h.no)===no);if(!h||active.length<3)return;
+ let n=0,nextWeights={...state.weights};for(const k of Object.keys(W)){const x=val(h,k),xs=active.map(z=>val(z,k)).filter(v=>v!==null);if(x===null||xs.length<Math.ceil(active.length*.7))continue;
+ const avg=xs.reduce((a,b)=>a+b,0)/xs.length;nextWeights[k]=Math.min(W[k]*1.65,Math.max(W[k]*.55,state.weights[k]*Math.exp(.12*(x-avg)/50)));n++}
+ if(n<6){msg='評価データ不足のため未記録。';sig='';render();return}
+ state.weights=nextWeights;state.choices[id]=no;msg=persist()?'判断基準を記録しました。':'端末保存できません。今回の表示だけ反映。';sig='';render();
+}
+function render(){
+ try{
+ const r=current();if(!host){let p=document.getElementById('keiba-performance')||document.getElementById('p6meta')?.closest('section');if(!p)return;host=E('section');p.after(host)}
+ const id=[r?.date,r?.venue,r?.race].join('|'),active=(r?.horses||[]).filter(h=>!h.cancelled),live=eligible(r);
+ const next=JSON.stringify([id,live,state.choices[id],active.map(h=>[h.no,h.ratings]),state.weights,msg]);if(next===sig)return;sig=next;
+ host.replaceChildren(E('h2','あなたの判断基準'),E('p','自分が重視する馬を記録すると、端末内の参考評価の重みを少しずつ調整します。実測の的中率・公式AI予測とは別です。'));
+ if(r?.performance_upgrade?.personality_version==='personality-v1')host.append(E('p','馬・騎手・コースの個性評価：比較モデルで検証中／採用状態 '+r.performance_upgrade.status));
+ host.append(E('p','判断記録 '+Object.keys(state.choices).length+'R｜'+Object.keys(W).sort((a,b)=>state.weights[b]-state.weights[a]).slice(0,4).map(k=>labels[k]+' '+(state.weights[k]/Object.values(state.weights).reduce((a,b)=>a+b,0)*100).toFixed(1)+'%').join(' ／ ')));
+ if(live&&active.length>=3){
+ const rank=active.slice().sort((a,b)=>score(b)-score(a)).slice(0,5);host.append(E('p',rank.map((h,i)=>'◎○▲△☆'[i]+' '+h.no+' '+h.name).join(' ／ ')));
+ if(state.choices[id])host.append(E('p','このレースは '+state.choices[id]+'番を記録済み。'));
+ else{let select=E('select');select.append(new Option('自分が重視する馬を選択',''));for(const h of active)select.append(new Option(h.no+' '+h.name,String(h.no)));let btn=E('button','自分の判断を記録');btn.type='button';btn.onclick=()=>{if(select.value)learn(r,select.value)};host.append(select,btn)}
+ }else host.append(E('p','発走前のレースを選択してください。'));
+ if(msg)host.append(E('p',msg));const reset=E('button','個人の学習だけ初期化');reset.type='button';reset.onclick=()=>{if(confirm('この端末の個人判断記録のみ初期化しますか？')){state={weights:{...W},choices:{}};persist();msg='個人判断記録を初期化しました。';sig='';render()}};host.append(reset);
+ }catch(e){console.warn('KeibaAI personal preference',e)}
+}
+setInterval(render,2000);render();
+})();
+
+</script>
 </html>

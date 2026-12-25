@@ -152,7 +152,7 @@ def main():
     report=collect(state,races,day)
     # KeibaAI performance evidence v1
     try:
-        _p=state_path.parent/"performance-upgrade-v1.json"
+        _p=state_path.parent/"performance-personality-v1.json"
         _d=json.loads(_p.read_text(encoding="utf-8"))
         if _d.get("decision_day")==day:
             report["performance_upgrade"]={**_d["review"],"saved":len(_d["records"]),"calibration":_d["calibration"]}

@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 import numpy as np
+from personality_traits import traits, build_courses, scenario_adjust
 
 VERSION='performance-v1'
 KINDS=('win','pair','wide')
@@ -65,6 +66,7 @@ class History:
                 if not n or n<3 or p>n:continue
                 seen.add((k,no));e=early(h,m);v=d/(t/10) if d and t and 10<=t/10<=400 else None
                 vals=dict(k=k,day=k[0],venue=k[1],no=no,y=100*(n-p)/(n-1),rank=p,dist=d,going=m.get('馬場'),style=role(e) if e is not None else None,early=e,prize=prize(m),cls=class_label(m),band=group_band(m),speed=v,horse=identity(h),jockey=str(h.get('騎手名') or ''),surface=m.get('芝ダート区分'),name=str(h.get('馬名') or ''))
+                gate=num(h.get('枠番'));vals['gate_group']='inner' if gate and gate<=4 else 'outer' if gate else None
                 hist[vals['horse']].append(vals);fields[k][no]=vals
                 if vals['jockey']:jock[vals['jockey']].append(vals)
                 if v:clock[(k[1],d,vals['going'],vals['surface'])].append(v)
@@ -89,7 +91,7 @@ class History:
                 transfers[(p['venue'],t['venue'],p['band'],t['band'])].append(clip(t['y']-p['y'],-35,35))
             a.reverse()
         for a in jock.values():a.sort(key=lambda x:x['day'],reverse=True)
-        self.hist=hist;self.jock=jock;self.transfers=transfers
+        self.hist=hist;self.jock=jock;self.transfers=transfers;self.course_pools=build_courses(hist)
     def features(self,r,m,src,h):
         a=self.hist.get(self.identity(src),[]);p=a[:5];d=num(m.get('距離'));g=m.get('馬場');surface=m.get('芝ダート区分');v=r['venue'];target=prize(m);band=group_band(m)
         q=copy.deepcopy(h);z=q['ratings']; evidence={}; notes=[]
@@ -148,12 +150,17 @@ class History:
         bias=r.get('bias_info') or {};effect=(bias.get('effects') or {}).get(q.get('style'))
         if bias.get('races',0)>=3 and num(effect) is not None:notes.append(f'今日の同脚質バイアス：{100*effect:+.1f}pt（暫定推定）。')
         notes.append('脚質（過去位置からの推定）：'+{'front':'逃げ・先行寄り','stalk':'好位・中団寄り','close':'差し・追込寄り'}.get(q.get('style'),'未判定')+f'（位置取り履歴{len(styles)}走）。')
+        q['_traits'],individual,comments=traits(a,q,src,r,{**m,'_personality_band':band},self.course_pools)
+        evidence['individual']=individual;notes.extend(comments)
         # Keep evidence notes factual (candidate-specific scores not equated with result probabilities).
         return q,evidence,notes
 
 def forecasts(r,hs,n,seed,scale=1.0):
     from raceflow import flow_times
-    m=len(hs);weights=r.get('_adaptive_weights') or r.get('adaptive_weights') or W
+    m=len(hs);base_weights=r.get('_adaptive_weights') or r.get('adaptive_weights') or W
+    # Retain adaptive weights while mixing in the user's requested fixed preference.
+    norm=sum(float(v) for v in base_weights.values())
+    weights={k:.75*100*float(base_weights.get(k,0))/norm+.25*v for k,v in W.items()} if norm>0 else W
     scores=np.array([weighted(h['ratings'],weights)+.12*(weighted(h.get('condition',{}),C)-50) for h in hs])
     missing=np.array([sum(num(h['ratings'].get(k)) is None for k in W) for h in hs])
     noise=(9+.65*missing+.25*np.array([sum(num(h.get('condition',{}).get(k)) is None for k in C) for h in hs]))*float(scale)
@@ -175,7 +182,7 @@ def forecasts(r,hs,n,seed,scale=1.0):
                 if h.get('style')=='front':pr[i]['stamina']=clip(pr[i].get('stamina',1)*1.12,.8,1.2)
         for j in range(0,int(blocks[idx]),10000):
             b=min(int(blocks[idx])-j,10000)
-            cost=flow_times(scores,noise,styles,rng,b,r.get('distance',1400),pace=pace,profiles=pr)
+            cost=flow_times(scores+np.array([scenario_adjust(h,pace,lead) for h in hs]),noise,styles,rng,b,r.get('distance',1400),pace=pace,profiles=pr)
             top=np.argsort(cost,axis=1)[:,:3];wins+=np.bincount(top[:,0],minlength=m)
             for a,c in ((0,1),(0,2),(1,2)):
                 x=np.minimum(top[:,a],top[:,c]);y=np.maximum(top[:,a],top[:,c])
@@ -257,7 +264,7 @@ def wrap(original):
     def process(races,current,history,now,raw,history_dir,state_path):
         summary=original(races,current,history,now,raw,history_dir,state_path)
         try:
-            lp=Path(state_path);ledger=read(lp,{});fp=lp.parent/'performance-upgrade-v1.json'
+            lp=Path(state_path);ledger=read(lp,{});fp=lp.parent/'performance-personality-v1.json'
             state=read(fp,{'version':VERSION,'records':{}})
             if state.get('version')!=VERSION:raise ValueError('state version')
             records=state['records'];today=now.date().isoformat()
@@ -297,7 +304,7 @@ def wrap(original):
                         q,e,n=hist.features(r,m,src[(rk,str(h['no']))],h)
                         hs.append(q);evidence[str(h['no'])]=e;notes[str(h['no'])]=n
                     if len(hs)<3 or set(str(h['no']) for h in hs)!=set(f['win']):continue
-                    base=compact(f);seed=int.from_bytes(hashlib.sha256((k+VERSION).encode()).digest()[:4],'big')
+                    base=compact(f);seed=int.from_bytes(hashlib.sha256((k+VERSION+'-personality-v1').encode()).digest()[:4],'big')
                     candidate,pace=forecasts(r,hs,100000,seed,f.get('scale',1))
                     for no,e in evidence.items():
                         role_=e.get('style')
@@ -315,7 +322,7 @@ def wrap(original):
                     for kind in KINDS:
                         choice,prob=top(p,kind);c=cal[selected][kind]
                         picks[kind]={'key':choice,'p':prob,'calibrated':transform(prob,c['a'],c['b']) if c['status']=='ADOPT' else None,'calibration':c['status']}
-                    r['performance_upgrade']={'version':VERSION,'at':f['at'],'active':sorted(base['win']),'status':review['status'],'review_n':review['n'],'variant':selected,'picks':picks,'base_marks':publish_notes(r,base,evidence,notes,pace)['marks'],**publish_notes(r,p,evidence,notes,pace)}
+                    r['performance_upgrade']={'version':VERSION,'personality_version':'personality-v1','at':f['at'],'active':sorted(base['win']),'status':review['status'],'review_n':review['n'],'variant':selected,'picks':picks,'base_marks':publish_notes(r,base,evidence,notes,pace)['marks'],**publish_notes(r,p,evidence,notes,pace)}
                     # Mark/comment all currently published high-grade picks without changing their grade or probability.
                     preview=r.get('auto_preview')
                     if isinstance(preview,dict) and preview.get('at')==f['at']:
@@ -331,7 +338,7 @@ def wrap(original):
                     print('PERFORMANCE race skipped',k,type(e).__name__,flush=True)
             state['records']=dict(sorted(records.items(),key=lambda x:x[1]['at'])[-1600:])
             save(fp,state)
-            summary['performance_upgrade']={**review,'saved':len(state['records']),'calibration':cal,'note':'現行予測・集計維持。検証通過時のみ別欄で改善候補を採用。'}
+            summary['performance_upgrade']={**review,'saved':len(state['records']),'calibration':cal,'note':'個性モデルの新規検証。既存予測・集計維持、旧検証データ保持。通過時のみ別欄採用。'}
             print('PERFORMANCE',json.dumps(summary['performance_upgrade'],ensure_ascii=False),flush=True)
         except Exception as e:
             print('PERFORMANCE fallback',type(e).__name__,str(e)[:150],flush=True)
