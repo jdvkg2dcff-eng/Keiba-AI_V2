@@ -127,6 +127,13 @@ def format_report(r):
         if cmp.get("n"):
             for label,k in [("単勝","win"),("馬連","pair"),("ワイド","wide"),("三連複","trio")]:
                 lines.append("  "+label+"（最多確率1点） "+f"{cmp['old'][k]*100:.1f}% → {cmp['new'][k]*100:.1f}%")
+    _u=r.get("performance_upgrade")
+    if _u:
+        lines.append(f"■ 改善モデル：{_u['status']}／保存{_u['saved']}R・照合{_u['n']}R／{_u['days']}日（前日まで）")
+        if _u.get("base") and _u.get("candidate"):
+            for _k,_n in (("win","単勝"),("pair","馬連"),("wide","ワイド")):
+                lines.append(f"  {_n}最多1点：{_u['base'][_k]['hit']:.1%}→{_u['candidate'][_k]['hit']:.1%}")
+        lines.append("校正："+"/".join(_u["calibration"]["base"][_k]["status"] for _k in ("win","pair","wide"))+"（単/連/ワイド）")
     return "\n".join(lines)
 
 def main():
@@ -143,6 +150,14 @@ def main():
     state=json.loads(state_path.read_text(encoding="utf-8"))
     races=json.loads(Path(a.races).read_text(encoding="utf-8"))
     report=collect(state,races,day)
+    # KeibaAI performance evidence v1
+    try:
+        _p=state_path.parent/"performance-upgrade-v1.json"
+        _d=json.loads(_p.read_text(encoding="utf-8"))
+        if _d.get("decision_day")==day:
+            report["performance_upgrade"]={**_d["review"],"saved":len(_d["records"]),"calibration":_d["calibration"]}
+    except (OSError,ValueError,KeyError,TypeError):
+        pass
     # RaceFlow2 comparison report
     try:
         stats=json.loads(Path("data/stats.json").read_text(encoding="utf-8"))

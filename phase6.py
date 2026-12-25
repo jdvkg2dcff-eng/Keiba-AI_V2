@@ -333,3 +333,7 @@ def enhance(races,current,history,now):
     result = _class_group_original_enhance(races,current,history,now)
     _class_group_apply(races,current,history,now)
     return result
+
+# KeibaAI performance evidence v1
+from performance_upgrade import wrap as _wrap_performance_upgrade
+process = _wrap_performance_upgrade(process)
