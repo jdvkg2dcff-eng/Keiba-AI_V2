@@ -1,0 +1,26 @@
+# KeibaAI auto recovery v3
+name: KeibaAI automatic recovery v3
+on:
+  workflow_dispatch:
+  schedule:
+    # 08:00-08:59 JST (previous UTC day) and 09:00-22:59 JST.
+    - cron: '7,22,37,52 23 * * *'
+    - cron: '7,22,37,52 0-13 * * *'
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: keiba-recovery-monitor
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check and recover stale published data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python3 -u keiba_auto_recovery_v3.py

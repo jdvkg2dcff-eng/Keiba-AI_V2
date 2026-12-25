@@ -1,7 +1,11 @@
+# KeibaAI main recovery safeguards v2
 name: Update race data
 on:
   workflow_dispatch:
   schedule:
+    # KeibaAI recovery slots (JST 08:13/08:43, 22:37/22:57)
+    - cron: '13,43 23 * * *'
+    - cron: '37,57 13 * * *'
     - cron: '3-58/5 0-12 * * *'
     - cron: '17 13 * * *'
 permissions:
