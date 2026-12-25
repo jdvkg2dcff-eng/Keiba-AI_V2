@@ -1109,4 +1109,44 @@ setInterval(render,2000);render();
 })();
 
 </script>
+
+<script>
+// KeibaAI official live hub v1
+(function(){
+const channels={"帯広": "channel/UCyjlxPcoYAbpwlr5wjUA_5g", "門別": "channel/UC6tQosgNJOmZUGmtkSvI6zA", "盛岡": "@IwateKeibaITV", "水沢": "@IwateKeibaITV", "浦和": "channel/UCdtB0m4BIjadiqV3C0Vi9SQ", "船橋": "channel/UCfnIcvhLkVVCTd86yemmGnQ", "大井": "channel/UCPSZn8iMXln9o89SpmeJ6wg", "川崎": "channel/UCF7v-dGy_jQ_7bOi7oab2PA", "金沢": "channel/UCMRX5ABMJWPR6aWlyZYeKog", "笠松": "channel/UCmPuLUWCwfAW99ezdCj6ayQ", "名古屋": "channel/UCuAGB0_QDb68etl8v-JcSzA", "園田": "c/sonodahimejiweb", "姫路": "c/sonodahimejiweb", "高知": "user/ryomaderby", "佐賀": "channel/UCzsYglP_Q86IKATJ0cU-XDw"};
+const alias={'帯広ばんえい':'帯広','ばんえい':'帯広'};
+const E=(tag,text)=>{let x=document.createElement(tag);if(text!=null)x.textContent=text;return x};
+const dateJST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const normalize=v=>{v=String(v||'').replace('競馬場','').replace('競馬','').trim();return alias[v]||v};
+function link(label,url){let a=E('a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.style.cssText='display:inline-block;padding:10px 12px;border:1px solid #58738c;border-radius:8px;color:inherit;text-decoration:none;margin:3px;background:#253649';return a;}
+let host, state='';
+function draw(){
+ let r;try{r=typeof current==='function'?current():null}catch{}
+ if(!r)return;
+ if(!host){let anchor=document.getElementById('raceMeta')?.closest('section')||document.getElementById('p6meta')?.closest('section');if(!anchor)return;host=E('section');host.id='keiba-official-live';anchor.after(host)}
+ let v=normalize(r.venue),d=dateJST(),live=r.official_live||{}, age=Date.now()-Date.parse(live.checked_at||'');
+ let active=r.date===d&&!r.completed&&live.status==='LIVE_FOUND'&&age>=0&&age<90*60*1000&&/^[A-Za-z0-9_-]{11}$/.test(live.video_id||'');
+ let st=String(r.time||'').replace(':','').padStart(4,'0'), start=/^\d{4}$/.test(st)?Date.parse(r.date+'T'+st.slice(0,2)+':'+st.slice(2)+':00+09:00'):NaN;
+ let mins=(start-Date.now())/60000, phase=r.date!==d?'当日以外':r.completed||mins<=0?'発走時刻経過':mins<=8?'返し馬・発走直前の目安':mins<=25?'パドックの目安':'パドック開始前の目安';
+ let key=JSON.stringify([r.date,v,r.race,active,live.checked_at,live.video_id,phase,r.horses?.map(h=>[h.no,h.condition?.paddock,h.condition?.warmup,h.observations?.paddock?.source,h.observations?.warmup?.source])]);
+ if(key===state)return;state=key;host.replaceChildren(E('h2','パドック・返し馬 ライブ'),E('p',r.date+' '+v+' '+r.race+'R ／ '+phase));
+ let box=E('div');
+ if(active){box.append(link('YouTube 配信中の映像','https://www.youtube.com/watch?v='+live.video_id));host.append(E('p','YouTube：'+String(live.title||'')+'（配信情報確認 '+new Date(live.checked_at).toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo'})+'）'))}
+ if(channels[v])box.append(link('YouTube 公式ライブ','https://www.youtube.com/'+channels[v]+'/live'));
+ box.append(link('地方競馬ライブ','https://keiba-lv-st.jp/sp/'),link('楽天競馬','https://keiba.rakuten.co.jp/guide/howto/live_movie'));
+ if(['帯広','盛岡','水沢','金沢','笠松','名古屋','園田','姫路','高知','佐賀'].includes(v))box.append(link('オッズパーク','https://www.oddspark.com/keiba/LiveMovie.do'));
+ host.append(box);
+ let msg=active?'ライブ配信情報あり。対象レース・映像区分は視聴して確認してください。':({NO_API_KEY:'APIキー未設定：公式ライブページへ案内。',API_UNAVAILABLE:'配信情報の自動確認に失敗：公式リンクへ案内。',NO_MATCHING_LIVE:'配信中の該当動画を確認できず：公式リンクへ案内。'}[live.status]||'公式ライブの確認待ち。');
+ host.append(E('p',msg));
+ const hs=(r.horses||[]).filter(h=>!h.cancelled);
+ function observed(h,f){return h.observations?.[f]?.evidence&&h.observations?.[f]?.source&&typeof h.condition?.[f]==='number'&&Number.isFinite(h.condition[f]);}
+ host.append(E('p','根拠付き観察値：パドック '+hs.filter(h=>observed(h,'paddock')).length+'/'+hs.length+'頭 ／ 返し馬 '+hs.filter(h=>observed(h,'warmup')).length+'/'+hs.length+'頭'));
+ host.append(E('small','視聴リンク・配信検出は採点ではありません。映像の自動解析は未接続。既存の評価や予想には自動加点しません。'));
+ let obs=document.getElementById('obsHorse');
+ if(obs){let b=E('button','視聴した馬の評価を入力');b.onclick=()=>{obs.closest('section')?.scrollIntoView({behavior:'smooth'});let f=document.getElementById('obsField');if(f)f.value=mins<=8?'warmup':'paddock';obs.focus()};host.append(E('p'),b)}
+}
+setInterval(draw,1500);draw();
+})();
+
+</script>
 </html>

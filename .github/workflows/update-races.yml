@@ -51,6 +51,12 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: python -u daily_report.py --send
+      # KeibaAI official live metadata v1
+      - name: Find official live broadcast links
+        continue-on-error: true
+        env:
+          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+        run: python -u official_live_sources.py
       - uses: actions/cache/save@v4
         with:
           path: .phase6-state
