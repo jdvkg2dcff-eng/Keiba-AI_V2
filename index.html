@@ -1342,7 +1342,20 @@ function acceptVideo(r,row){
  persist({...db,sets:Object.fromEntries(items)});enabled=true;if(toggle)toggle.checked=true;
  signature='';draw();
 }
-window.KeibaVideoImport={horses,record,acceptVideo};
+function acceptVideoBatch(r,newRows){
+ if(busy())throw Error('シミュレーション終了後に反映してください');
+ if(!r||key(r)!==key(current())||!Array.isArray(newRows)||!newRows.length)throw Error('対象レースまたは評価形式が不正です');
+ let old=db.sets[key(r)],rows=(old?.observations||[]).filter(x=>r.horses.some(h=>!h.cancelled&&Number(h.no)===x.no&&norm(h.name)===norm(x.name)));
+ let ids=new Set();
+ for(let row of newRows){let id=row.no+'/'+row.field;if(ids.has(id))throw Error('重複評価');ids.add(id);}
+ if(rows.some(x=>ids.has(x.no+'/'+x.field))&&!confirm('同じ馬・区分の保存済み評価を一括更新しますか？'))throw Error('更新中止');
+ rows=rows.filter(x=>!ids.has(x.no+'/'+x.field));
+ let pack=validate({schema:'keiba-video-observations-v1',date:r.date,venue:r.venue,race:Number(r.race),observations:[...rows,...newRows]},r);
+ let sets={...db.sets,[key(r)]:pack};
+ let items=Object.entries(sets).sort((a,b)=>Date.parse(b[1].imported_at)-Date.parse(a[1].imported_at)).slice(0,100);
+ persist({...db,sets:Object.fromEntries(items)});enabled=true;if(toggle)toggle.checked=true;signature='';draw();
+}
+window.KeibaVideoImport={horses,record,acceptVideo,acceptVideoBatch};
 if(typeof module==='object'&&module.exports)module.exports={validate,eligible,key,start};
 else {setInterval(()=>{reconcile();draw()},1500);draw();}
 })();
@@ -1485,6 +1498,162 @@ function install(){
  if(k!==sessionKey){sessionKey=k;abort=true;invalidate();confirmIdentity.checked=false;observed.value='';horse.replaceChildren();for(let h of r.horses.filter(h=>!h.cancelled)){let o=E('option',h.no+' '+h.name);o.value=h.no;horse.append(o)}selectionLabel.textContent=r.date+' '+r.venue+' '+r.race+'R';}
 }
 setInterval(install,1200);install();
+// KeibaAI whole-race video OCR v2
+function batchContinuity(a,b){
+ if(!a||!b)return false;
+ let size=b.box[2]*b.box[3]/Math.max(1,a.box[2]*a.box[3]);
+ return iou(a.box,b.box)>=.38&&drift(a.box,b.box)<=.43&&size>=.65&&size<=1.55&&compare(a.gray,b.gray)<.26&&compare(a.scene,b.scene)<.23;
+}
+function batchOCRVote(votes,allowed){
+ let counts=new Map();
+ for(let v of votes){
+  let text=String(v.text||'').trim();
+  if(!/^\d{1,2}$/.test(text)||!Number.isFinite(v.conf)||v.conf<78)continue;
+  let n=Number(text);if(!allowed.has(n))continue;
+  counts.set(n,(counts.get(n)||0)+1);
+ }
+ // Any conflicting qualified number blocks automatic candidate selection.
+ if(counts.size!==1)return null;
+ let [n,k]=counts.entries().next().value;return k>=2?n:null;
+}
+function batchRank(rows){
+ let picked=new Map();
+ for(let row of rows){
+  if(row.candidate==null)continue;
+  let prev=picked.get(row.candidate);
+  if(!prev||row.ev.frames>prev.ev.frames||(row.ev.frames===prev.ev.frames&&row.ev.confidence>prev.ev.confidence))picked.set(row.candidate,row);
+ }
+ return picked;
+}
+let batchHost,batchPhase,batchAt,batchConsent,batchConfirm,batchProgress,batchFeedback,batchList,batchRun,batchStop,batchApply,batchRows=[],batchValidKey='',batchLastToken=-1,batchActive=false,batchOcr=null;
+function bSay(t){batchFeedback.textContent=t}
+function bClear(){batchRows=[];batchValidKey='';if(batchList)batchList.replaceChildren();if(batchApply)batchApply.disabled=true;if(batchConfirm)batchConfirm.checked=false;}
+function bSnapshot(){let r=currentRace();return r?JSON.stringify([raceKey(r),clipToken,batchPhase.value,batchAt.value,r.horses.map(h=>[h.no,h.name,!!h.cancelled])]):''}
+function bTime(r){
+ let raw=batchAt.value,t=Date.parse(raw+(raw.length===16?':00':'')+'+09:00');
+ if(!raw||!Number.isFinite(t)||t>Date.now()||t>=startTime(r)||strDate(t)!==r.date)throw Error('録画終了の実時刻（日本時間・発走前）を指定してください');
+ return t;
+}
+function bGuard(key){
+ if(abort||!batchConsent.checked||!preRace(currentRace())||bSnapshot()!==key)throw Error('中断：レース、映像、時刻の変更または発走時刻経過');
+}
+function bGray(ctx,w,h){let d=ctx.getImageData(0,0,w,h).data,g=new Uint8Array(w*h);for(let i=0;i<g.length;i++)g[i]=Math.round(.299*d[4*i]+.587*d[4*i+1]+.114*d[4*i+2]);return g}
+function bCanvas(w,h){let c=E('canvas');c.width=w;c.height=h;return c}
+function bWait(p,ms,label){let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label)),ms)})]).finally(()=>clearTimeout(timer))}
+async function bMakeOCR(){
+ await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js','Tesseract');
+ let pending=Tesseract.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',logger:()=>{}});
+ let w;
+ try{w=await bWait(pending,75000,'OCRモデル取得タイムアウト')}catch(e){pending.then(x=>x.terminate()).catch(()=>{});throw e}
+ try{await bWait(w.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'7'}),10000,'OCR初期化失敗');return w}catch(e){await w.terminate().catch(()=>{});throw e}
+}
+function bRender(r){
+ batchList.replaceChildren();
+ const picks=batchRank(batchRows);
+ for(let row of batchRows){
+  let box=E('div');box.style.cssText='border:1px solid #52667b;border-radius:8px;padding:12px;margin:8px 0';
+  let img=E('img');img.src=row.thumb;img.alt='検出馬の静止フレーム';img.style.cssText='max-width:100%;width:320px;display:block';
+  let sel=E('select'),none=E('option','未選択（反映しない）');none.value='';sel.append(none);
+  for(let h of r.horses.filter(h=>!h.cancelled)){let o=E('option',h.no+'番 '+h.name);o.value=h.no;sel.append(o)}
+  if(row.candidate!=null&&picks.get(row.candidate)===row)sel.value=String(row.candidate);
+  row.select=sel;sel.onchange=()=>{batchConfirm.checked=false};
+  box.append(E('p',row.a.toFixed(1)+'〜'+row.b.toFixed(1)+'秒 ／ 動き参考値 '+row.ev.score+'点'),img,E('p',row.candidate==null?'馬番要確認：OCR一致なし':row.candidate+'番候補（OCR複数画像一致。確認推奨）'),sel);
+  batchList.append(box);
+ }
+ const missing=r.horses.filter(h=>!h.cancelled&&!picks.has(Number(h.no)));
+ batchList.prepend(E('p','区間 '+batchRows.length+'件 ／ OCR候補 '+picks.size+'頭 ／ 候補なし '+missing.length+'頭'));
+}
+async function bAnalyze(){
+ if(busy)return;bClear();let r=currentRace();if(!preRace(r))return bSay('本日・発走前のレースを選択してください');
+ if(!url||!video.videoWidth||!Number.isFinite(video.duration)||video.duration<5||video.duration>300)return bSay('5〜300秒の動画を読み込んでください。長い動画は分割してください。');
+ if(!batchConsent.checked)return bSay('映像の区分・利用条件を確認してください');
+ let t;try{t=bTime(r)}catch(e){return bSay(e.message)}
+ let key=bSnapshot(),allowed=new Set(r.horses.filter(h=>!h.cancelled).map(h=>Number(h.no))),restore=video.currentTime,scanned=[],track=[],work=null,ocrError='';
+ busy=true;batchActive=true;abort=false;load.disabled=run.disabled=batchRun.disabled=true;stop.disabled=batchStop.disabled=false;batchProgress.value=0;video.pause();
+ function finishTrack(){
+  if(track.length>=12){
+   try{
+    let ev=evaluate(track),indices=[Math.floor(track.length*.2),Math.floor(track.length*.5),Math.floor(track.length*.8)],mid=track[indices[1]];
+    scanned.push({a:track[0].at,b:track[track.length-1].at,ev,thumb:mid.thumb,crops:indices.map(i=>track[i].crop),candidate:null,votes:[]});
+   }catch{}
+  }
+  track=[];
+ }
+ try{
+  bSay('馬検出モデルを読み込み中');let detector=await getModel();bGuard(key);
+  let scale=Math.min(1,480/Math.max(video.videoWidth,video.videoHeight)),can=bCanvas(Math.round(video.videoWidth*scale),Math.round(video.videoHeight*scale)),ctx=can.getContext('2d',{willReadFrequently:true}),small=bCanvas(32,24),sc=small.getContext('2d',{willReadFrequently:true}),norm=bCanvas(64,48),nc=norm.getContext('2d',{willReadFrequently:true}),ocr=bCanvas(240,160),oc=ocr.getContext('2d'),thumb=bCanvas(320,Math.round(320*can.height/can.width)),tc=thumb.getContext('2d');
+  if(!ctx||!sc||!nc||!oc||!tc)throw Error('画像処理初期化失敗');
+  let n=Math.floor(video.duration*2),count=0;
+  for(let i=0;i<n;i++){
+   bGuard(key);let at=(i+.5)/2;await seek(at);ctx.drawImage(video,0,0,can.width,can.height);
+   let pred=await detector.detect(can,20,.45),p=choose(pred,can.width,can.height);
+   if(!p)finishTrack();else{
+    let box=p.bbox;nc.drawImage(can,...box,0,0,64,48);sc.drawImage(can,0,0,32,24);
+    let item={at,box,gray:bGray(nc,64,48),scene:bGray(sc,32,24),conf:p.score};
+    if(track.length&&!batchContinuity(track[track.length-1],item))finishTrack();
+    // Horse torso crop, not a reliable saddlecloth detector. OCR is advisory only.
+    let [x,y,w,h]=box;oc.drawImage(can,x+w*.12,y+h*.12,w*.76,h*.72,0,0,240,160);
+    item.crop=ocr.toDataURL('image/png');
+    tc.drawImage(can,0,0,thumb.width,thumb.height);let q=thumb.width/can.width;tc.lineWidth=2;tc.strokeStyle='#35ef96';tc.strokeRect(x*q,y*q,w*q,h*q);
+    item.thumb=thumb.toDataURL('image/jpeg',.72);
+    track.push(item);if(track.length>=20)finishTrack();count++;
+   }
+   if(scanned.length>60)throw Error('候補区間が多すぎます。動画を分割してください');
+   batchProgress.value=.8*(i+1)/n;bSay('全体を解析 '+(i+1)+' / '+n+'フレーム ／ 検出 '+count);await new Promise(r=>setTimeout(r,0));
+  }
+  finishTrack();if(!scanned.length)throw Error('十分な単独馬区間がありません。映像を確認してください');
+  try{bSay('馬番OCRモデルを読み込み中');work=await bMakeOCR();batchOcr=work;bGuard(key);
+   for(let i=0;i<scanned.length;i++){
+    bGuard(key);let row=scanned[i];
+    for(let pic of row.crops){bGuard(key);let v=await bWait(work.recognize(pic),20000,'OCRタイムアウト');row.votes.push({text:v.data?.text,conf:Number(v.data?.confidence)});}
+    row.candidate=batchOCRVote(row.votes,allowed);row.crops=[];batchProgress.value=.8+.2*(i+1)/scanned.length;bSay('馬番OCR '+(i+1)+' / '+scanned.length);
+   }
+  }catch(e){bGuard(key);ocrError='OCRの一部または全部が未取得。候補なしは手動確認。';}
+  bGuard(key);batchRows=scanned;batchValidKey=key;for(let row of batchRows)row.crops=[];bRender(r);batchApply.disabled=false;batchProgress.value=1;
+  bSay('解析完了。OCR候補の馬番も画像で確認し、未識別馬だけ選択してください。'+ocrError);
+ }catch(e){bClear();bSay('未反映：'+String(e.message||e).slice(0,180))}
+ finally{
+  if(work)try{await bWait(work.terminate(),5000,'OCR終了タイムアウト')}catch{}
+  batchOcr=null;try{await seek(Math.min(video.duration,restore))}catch{}
+  busy=false;batchActive=false;load.disabled=run.disabled=batchRun.disabled=false;stop.disabled=batchStop.disabled=true;
+ }
+}
+function bApply(){
+ try{
+  let r=currentRace();if(busy||!batchValidKey||bSnapshot()!==batchValidKey||!preRace(r)||!batchConsent.checked||!batchConfirm.checked)throw Error('対象レース・馬番の一括確認が必要です');
+  let t=bTime(r),seen=new Set(),rows=[];
+  for(let row of batchRows){
+   if(!row.select?.value)continue;let no=Number(row.select.value);if(seen.has(no))throw Error(no+'番が重複。採用する区間を1つにしてください');seen.add(no);
+   let h=r.horses.find(h=>Number(h.no)===no&&!h.cancelled);if(!h)throw Error('馬番不一致');
+   let ev=row.ev,reason=row.candidate===no?'OCR候補と利用者確認':'利用者確認';
+   rows.push({no,name:h.name,field:batchPhase.value,score:ev.score,observed_at:new Date(t).toISOString(),evidence:'動画一括解析 '+row.a.toFixed(1)+'〜'+row.b.toFixed(1)+'秒、単独馬検出 '+ev.frames+'/'+ev.total+'、検出中央値 '+Math.round(ev.confidence*100)+'%、画像差相対ばらつき '+ev.variation.toFixed(3)+'、馬番 '+reason+'。カメラ影響あり。未校正の動き参考値。録画終了時刻を観察の保守的上限として記録。'});
+  }
+  if(!rows.length)throw Error('反映する馬を選んでください');
+  window.KeibaVideoImport.acceptVideoBatch(r,rows);batchApply.disabled=true;bSay(rows.length+'頭を一括反映しました。映像補正ON・当日補正ONでシミュレーションを実行してください。');
+ }catch(e){bSay('反映中止：'+e.message)}
+}
+function batchInstall(){
+ if(!host||!video)return;
+ if(!batchHost){
+  batchHost=E('div');batchHost.style.cssText='border:1px solid #58738c;border-radius:10px;padding:12px;margin:12px 0';
+  batchPhase=E('select');for(let [value,label] of [['paddock','パドック'],['warmup','返し馬']]){let o=E('option',label);o.value=value;batchPhase.append(o)}
+  batchAt=E('input');batchAt.type='datetime-local';batchConsent=E('input');batchConsent.type='checkbox';batchConfirm=E('input');batchConfirm.type='checkbox';
+  const lab=(t,x)=>{let a=E('label');a.append(document.createTextNode(t+' '),x);return a};
+  function changed(){if(batchActive)abort=true;bClear();}
+  batchPhase.onchange=batchAt.onchange=batchConsent.onchange=changed;
+  batchRun=E('button','動画全体を一括解析');batchRun.type='button';batchRun.onclick=bAnalyze;
+  batchStop=E('button','中止');batchStop.type='button';batchStop.disabled=true;batchStop.onclick=()=>{abort=true;if(batchOcr)batchOcr.terminate().catch(()=>{})};
+  batchProgress=E('progress');batchProgress.max=1;batchProgress.value=0;batchFeedback=E('p');batchFeedback.setAttribute('role','status');batchList=E('div');
+  batchApply=E('button','確認済み評価を一括反映');batchApply.type='button';batchApply.disabled=true;batchApply.onclick=bApply;
+  batchHost.append(E('h3','全頭一括動画解析（OCR候補）'),E('p','上の動画選択からパドックまたは返し馬の動画1本を読み込む（5〜300秒）。単独馬の区間を自動分割します。端末内処理。'),lab('映像区分',batchPhase),E('p'),lab('録画終了時刻（日本時間）',batchAt),E('p'),lab('対象レース・区分が正しく、利用条件上解析できる映像',batchConsent),E('p'),batchRun,batchStop,batchProgress,batchFeedback,batchList,lab('採用する馬番を画像で一括確認した',batchConfirm),E('p'),batchApply,E('small','OCRは候補のみ。複数画像で一致した馬を仮選択。認識できない馬は未選択のまま。動きの参考点であり健康状態の判定ではありません。'));
+  video.after(batchHost);
+ }
+ if(batchLastToken!==clipToken){batchLastToken=clipToken;if(batchActive)abort=true;batchAt.value='';batchConsent.checked=false;bClear();}
+ if(batchValidKey&&bSnapshot()!==batchValidKey){bClear();bSay('選択レース・動画が変わったため再解析してください');}
+ if(!batchActive)batchRun.disabled=busy;
+}
+setInterval(batchInstall,1000);batchInstall();
+
 })();
 
 </script>
