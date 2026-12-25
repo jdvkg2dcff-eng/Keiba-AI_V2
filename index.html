@@ -1329,9 +1329,162 @@ function draw(){
  for(let x of p.observations){let tr=E('tr');for(let v of [x.no+' '+x.name,labels[x.field],x.score+' → '+(50+(x.score-50)*.5).toFixed(1),x.evidence])tr.append(E('td',String(v)));table.append(tr)}list.className='scroll';list.append(table);
  let run=db.runs.filter(x=>x.racekey===key(r));let pair=run.find(a=>a.kind==='video'&&run.some(b=>b.kind==='baseline'&&a.seed===b.seed&&a.n===b.n&&a.pace===b.pace&&a.condition===b.condition&&a.bias===b.bias));if(pair)list.append(E('p','同一設定の評価あり・なし試行を保存済み。JSON書き出しで比較できます。'));
 }
-window.KeibaVideoImport={horses,record};
+function acceptVideo(r,row){
+ if(busy())throw Error('シミュレーション終了後に反映してください');
+ if(!r||key(r)!==key(current()))throw Error('対象レースが変更されています');
+ let old=db.sets[key(r)],rows=(old?.observations||[]).filter(x=>r.horses.some(h=>!h.cancelled&&Number(h.no)===x.no&&norm(h.name)===norm(x.name)));
+ if(rows.some(x=>x.no===row.no&&x.field===row.field)&&!confirm('同じ馬・区分の保存済み評価を更新しますか？'))throw Error('更新中止');
+ rows=rows.filter(x=>!(x.no===row.no&&x.field===row.field));
+ rows.push({no:row.no,name:row.name,field:row.field,score:row.score,evidence:row.evidence,observed_at:row.observed_at});
+ let pack=validate({schema:'keiba-video-observations-v1',date:r.date,venue:r.venue,race:Number(r.race),observations:rows},r);
+ let sets={...db.sets,[key(r)]:pack};
+ let items=Object.entries(sets).sort((a,b)=>Date.parse(b[1].imported_at)-Date.parse(a[1].imported_at)).slice(0,100);
+ persist({...db,sets:Object.fromEntries(items)});enabled=true;if(toggle)toggle.checked=true;
+ signature='';draw();
+}
+window.KeibaVideoImport={horses,record,acceptVideo};
 if(typeof module==='object'&&module.exports)module.exports={validate,eligible,key,start};
 else {setInterval(()=>{reconcile();draw()},1500);draw();}
+})();
+
+</script>
+
+<script>
+// KeibaAI direct video analysis v1
+(function(){
+'use strict';
+const E=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
+const median=a=>{let b=[...a].sort((x,y)=>x-y),i=Math.floor(b.length/2);return b.length?(b.length%2?b[i]:(b[i-1]+b[i])/2):0};
+function iou(a,b){let w=Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0])),h=Math.max(0,Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1])),i=w*h;return i/Math.max(1,a[2]*a[3]+b[2]*b[3]-i)}
+function choose(pred,w,h){
+ const horses=pred.filter(p=>p.class==='horse'&&p.score>=.55&&Array.isArray(p.bbox)&&p.bbox.length===4&&p.bbox.every(Number.isFinite)&&p.bbox[2]>=w*.16&&p.bbox[3]>=h*.16&&p.bbox[0]>=1&&p.bbox[1]>=1&&p.bbox[0]+p.bbox[2]<=w-1&&p.bbox[1]+p.bbox[3]<=h-1).sort((a,b)=>b.bbox[2]*b.bbox[3]-a.bbox[2]*a.bbox[3]);
+ if(!horses.length)return null;let p=horses[0];
+ if(pred.some(q=>q!==p&&q.class==='horse'&&q.score>=.45&&q.bbox?.[2]*q.bbox?.[3]>.25*p.bbox[2]*p.bbox[3]))return null;
+ return p;
+}
+function drift(a,b){let dx=(a[0]+a[2]/2-b[0]-b[2]/2)/Math.max(a[2],b[2]),dy=(a[1]+a[3]/2-b[1]-b[3]/2)/Math.max(a[3],b[3]);return Math.hypot(dx,dy)}
+function compare(a,b){let sum=0;for(let i=0;i<a.length;i++)sum+=Math.abs(a[i]-b[i]);return sum/a.length/255;}
+function evaluate(frames){
+ let good=frames.filter(Boolean),coverage=good.length/frames.length;
+ if(good.length<9||coverage<.8)throw Error('単独馬の検出が不足。全身が見える映像を選んでください');
+ let motion=[],unstable=0,links=0;
+ for(let i=1;i<frames.length;i++){
+  let a=frames[i-1],b=frames[i];if(!a||!b)continue;links++;
+  let scale=b.box[2]*b.box[3]/(a.box[2]*a.box[3]);
+  if(iou(a.box,b.box)<.25||drift(a.box,b.box)>.65||scale<.55||scale>1.8){unstable++;continue}
+  motion.push(compare(a.gray,b.gray));
+ }
+ if(links<8||unstable>links*.2||motion.length<8)throw Error('画面切替・追跡の不安定さが多く評価できません');
+ let m=median(motion),mad=median(motion.map(x=>Math.abs(x-m)));
+ if(m<.014||m>.30)throw Error('静止画・動き不足、または急な画面変化の可能性。未採点');
+ let variation=mad/Math.max(m,.014),score=Math.round(Math.max(35,Math.min(65,65-45*variation)));
+ return {score,coverage,frames:good.length,total:frames.length,confidence:median(good.map(x=>x.conf)),motion:m,variation};
+}
+if(typeof module==='object'&&module.exports){module.exports={choose,evaluate,iou,compare};return;}
+let host,video,url,horse,phase,startInput,endInput,observed,confirmIdentity,model,modelPromise,feedback,out,apply,run,stop,load,selectionLabel,progress,acceptUse,sessionKey='',clipToken=0,busy=false,abort=false,draft=null;
+const raceKey=r=>JSON.stringify([r.date,r.venue,Number(r.race)]);
+function currentRace(){try{return current()}catch{return null}}
+function strDate(ms){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms))}
+function startTime(r){let a=String(r.time??'').replace(':','').padStart(4,'0');return /^([01]\d|2[0-3])[0-5]\d$/.test(a)?Date.parse(r.date+'T'+a.slice(0,2)+':'+a.slice(2)+':00+09:00'):NaN;}
+function preRace(r){return r&&!r.completed&&r.date===strDate(Date.now())&&Number.isFinite(startTime(r))&&Date.now()<startTime(r)}
+function say(s){feedback.textContent=s}
+function invalidate(){if(busy)abort=true;draft=null;if(apply)apply.disabled=true;if(out)out.replaceChildren()}
+function loadScript(src,globalName){return new Promise((resolve,reject)=>{
+ if(window[globalName])return resolve();
+ const s=E('script');let timeout=setTimeout(()=>{s.remove();reject(Error('解析ライブラリの取得タイムアウト'))},45000);
+ s.src=src;s.async=true;s.onload=()=>{clearTimeout(timeout);window[globalName]?resolve():reject(Error('解析ライブラリが初期化できません'))};s.onerror=()=>{clearTimeout(timeout);s.remove();reject(Error('解析ライブラリを取得できません'))};document.head.append(s);
+})}
+async function getModel(){
+ if(model)return model;
+ if(!modelPromise)modelPromise=(async()=>{
+  await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js','tf');
+  await tf.ready();
+  await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.2/dist/coco-ssd.min.js','cocoSsd');
+  model=await cocoSsd.load({base:'lite_mobilenet_v2'});return model;
+ })().catch(e=>{modelPromise=null;throw e});
+ return modelPromise;
+}
+function seek(t){return new Promise((resolve,reject)=>{
+ const timer=setTimeout(()=>finish(Error('映像フレーム読込タイムアウト')),6000);
+ function finish(e){clearTimeout(timer);video.removeEventListener('seeked',ok);video.removeEventListener('error',bad);e?reject(e):resolve();}
+ function ok(){video.readyState>=2?finish():finish(Error('映像フレームを復号できません'))}
+ function bad(){finish(Error('映像形式を読み込めません'))}
+ if(Math.abs(video.currentTime-t)<.03&&video.readyState>=2)return finish();
+ video.addEventListener('seeked',ok);video.addEventListener('error',bad);
+ try{video.currentTime=t}catch(e){finish(e)}
+})}
+async function analyze(){
+ if(busy)return;invalidate();let r=currentRace();
+ if(!preRace(r))return say('本日・発走前のレースを選択してください');
+ let h=r.horses.find(h=>String(h.no)===horse.value&&!h.cancelled);
+ if(!h||!confirmIdentity.checked||!acceptUse.checked)return say('対象馬・映像区分と利用条件を確認してください');
+ if(!url||!Number.isFinite(video.duration)||!video.videoWidth)return say('先に動画を選んでください');
+ if(!startInput.value||!endInput.value||!observed.value)return say('解析範囲と撮影時刻を設定してください');
+ let a=Number(startInput.value),b=Number(endInput.value),t=Date.parse(observed.value+(observed.value.length===16?':00':'')+'+09:00');
+ if(!Number.isFinite(a)||!Number.isFinite(b)||a<0||b>video.duration+.01||b-a<5||b-a>12)return say('同じ馬が映る5〜12秒を選んでください');
+ if(!Number.isFinite(t)||t>=startTime(r)||t>Date.now()||strDate(t)!==r.date)return say('撮影終了時刻が不正（日本時間・発走前）');
+ let key=raceKey(r),token=clipToken,f=phase.value,restore=video.currentTime,frames=[];
+ busy=true;abort=false;run.disabled=true;load.disabled=true;stop.disabled=false;video.pause();progress.value=0;
+ try{
+  say('AI馬検出モデルを読み込み中（初回は通信が必要）');let detector=await getModel();
+  let can=E('canvas'),scale=Math.min(1,480/Math.max(video.videoWidth,video.videoHeight));can.width=Math.round(video.videoWidth*scale);can.height=Math.round(video.videoHeight*scale);
+  let ctx=can.getContext('2d',{willReadFrequently:true}),crop=E('canvas');crop.width=64;crop.height=48;let cc=crop.getContext('2d',{willReadFrequently:true});
+  if(!ctx||!cc)throw Error('画像処理を開始できません');
+  let n=Math.min(24,Math.max(12,Math.ceil((b-a)*2))),best=null;
+  for(let i=0;i<n;i++){
+   if(abort||token!==clipToken||!currentRace()||raceKey(currentRace())!==key||!preRace(currentRace()))throw Error('中断：レース変更または発走時刻経過');
+   let at=a+(b-a)*(i+.5)/n;await seek(at);ctx.drawImage(video,0,0,can.width,can.height);
+   let pred=await detector.detect(can,20,.45),p=choose(pred,can.width,can.height);
+   if(!p)frames.push(null);else{
+    let box=p.bbox;cc.drawImage(can,...box,0,0,64,48);let data=cc.getImageData(0,0,64,48).data,gray=new Uint8Array(64*48);
+    for(let j=0;j<gray.length;j++)gray[j]=Math.round(.299*data[j*4]+.587*data[j*4+1]+.114*data[j*4+2]);
+    frames.push({box,gray,conf:p.score});
+    if(!best||p.score>best.conf){let v=E('canvas');v.width=can.width;v.height=can.height;let c=v.getContext('2d');c.drawImage(can,0,0);c.strokeStyle='#35ff94';c.lineWidth=3;c.strokeRect(...box);best={canvas:v,conf:p.score}}
+   }
+   progress.value=(i+1)/n;say('映像解析 '+(i+1)+' / '+n);await new Promise(r=>setTimeout(r,0));
+  }
+  if(abort||token!==clipToken||raceKey(currentRace())!==key||!preRace(currentRace()))throw Error('解析中断');
+  let ev=evaluate(frames);
+  let evidence='端末内COCO-SSD単独馬検出 '+ev.frames+'/'+ev.total+'、検出確度中央値 '+Math.round(ev.confidence*100)+'%、正規化画像差中央値 '+ev.motion.toFixed(3)+'、画像差の相対ばらつき '+ev.variation.toFixed(3)+'。'+a.toFixed(1)+'〜'+b.toFixed(1)+'秒。馬番・区分は利用者確認。カメラ影響あり。体調診断・歩様の医学的評価ではない。';
+  draft={key,no:Number(h.no),name:h.name,field:f,score:ev.score,evidence,observed_at:new Date(t).toISOString()};
+  out.append(E('h3',h.no+'番 '+h.name+' ／ '+(f==='paddock'?'パドック':'返し馬')),E('p','動きの参考値 '+ev.score+' / 100（35〜65の限定範囲）'),E('p','馬検出：'+ev.frames+'/'+ev.total+'フレーム'),E('small',evidence));
+  if(best){best.canvas.style.maxWidth='100%';out.append(best.canvas,E('small','緑枠が検出した馬。馬番をもう一度確認してください。'))}
+  apply.disabled=false;say('解析完了。検出枠が対象馬であることを確認してから反映してください。');
+ }catch(e){invalidate();say('未採点：'+String(e.message||e).slice(0,180));}
+ finally{try{await seek(Math.min(video.duration,restore))}catch{}busy=false;run.disabled=false;load.disabled=false;stop.disabled=true;}
+}
+function install(){
+ let r=currentRace();if(!r)return;
+ if(!host){
+  let anchor=document.getElementById('keiba-video-import')||document.getElementById('keiba-official-live')||document.getElementById('raceMeta')?.closest('section');if(!anchor)return;
+  host=E('section');host.id='keiba-video-direct';anchor.after(host);
+  const title=E('h2','動画を直接読み込んで解析');
+  load=E('input');load.type='file';load.accept='video/*,.mov,.mp4,.m4v';
+  video=E('video');video.controls=true;video.muted=true;video.playsInline=true;video.preload='metadata';video.style.cssText='width:100%;max-height:320px;background:#111';video.hidden=true;
+  load.onchange=()=>{invalidate();clipToken++;if(url)URL.revokeObjectURL(url);url=null;video.removeAttribute('src');video.load();video.hidden=true;let f=load.files[0];if(!f)return;confirmIdentity.checked=false;acceptUse.checked=false;observed.value='';if(f.size>250*1024*1024){say('250MB以下に短く切り出してください');return}url=URL.createObjectURL(f);video.src=url;video.hidden=false;say('動画読込中');};
+  video.onloadedmetadata=()=>{startInput.value='0';endInput.value=String(Math.min(8,Math.floor(video.duration*10)/10));say('動画を再生し、対象馬が映る区間を指定してください。')};
+  video.onerror=()=>{invalidate();say('この端末では動画を復号できません。MP4/H.264等をお試しください。')};
+  selectionLabel=E('p');horse=E('select');phase=E('select');for(let [v,t] of [['paddock','パドック'],['warmup','返し馬']]){let o=E('option',t);o.value=v;phase.append(o)}
+  startInput=E('input');endInput=E('input');for(let x of [startInput,endInput]){x.type='number';x.min='0';x.step='.1';x.style.width='85px';x.oninput=invalidate}
+  const mark=(name,target)=>{let x=E('button',name);x.type='button';x.onclick=()=>{if(busy)return;target.value=video.currentTime.toFixed(1);invalidate()};return x};
+  observed=E('input');observed.type='datetime-local';observed.onchange=invalidate;horse.onchange=phase.onchange=()=>{confirmIdentity.checked=false;invalidate()};
+  confirmIdentity=E('input');confirmIdentity.type='checkbox';confirmIdentity.onchange=invalidate;
+  acceptUse=E('input');acceptUse.type='checkbox';acceptUse.onchange=invalidate;
+  const lab=(t,x)=>{let l=E('label');l.append(document.createTextNode(t+' '),x);return l};
+  run=E('button','AI解析');run.type='button';run.onclick=analyze;stop=E('button','中止');stop.type='button';stop.disabled=true;stop.onclick=()=>abort=true;
+  progress=E('progress');progress.max=1;progress.value=0;feedback=E('p');feedback.setAttribute('role','status');out=E('div');
+  apply=E('button','この馬の評価を反映');apply.type='button';apply.disabled=true;apply.onclick=()=>{
+   try{let r=currentRace();if(!draft||!preRace(r)||raceKey(r)!==draft.key||String(draft.no)!==horse.value||draft.field!==phase.value||!confirmIdentity.checked||!acceptUse.checked)throw Error('評価を再確認してください');
+    window.KeibaVideoImport.acceptVideo(r,draft);
+    say('反映完了。映像補正ON・当日補正ONで手動シミュレーションを実行。');apply.disabled=true;draft=null;
+   }catch(e){say('反映中止：'+e.message)}
+  };
+  host.append(title,E('p','動画は端末内で処理。外部には動画を送信しません。初回AIモデル取得には通信が必要です。'),selectionLabel,load,video,E('p'),lab('馬番',horse),lab('区分',phase),E('p'),lab('開始秒',startInput),mark('現在位置を開始に',startInput),E('p'),lab('終了秒',endInput),mark('現在位置を終了に',endInput),E('p'),lab('撮影終了時刻（日本時間）',observed),E('p'),lab('対象馬と映像の区分を確認',confirmIdentity),E('p'),lab('利用条件上、解析できる動画です',acceptUse),E('p'),run,stop,progress,feedback,out,apply,E('p'),E('small','単独馬の画像変化の規則性のみを参考採点。自動馬番認識・歩幅・健康診断は未実装。映像の途中で別馬に切り替わる場合は採点不可。1頭ずつ区間を選択。'));
+ }
+ let k=raceKey(r)+'|'+r.horses.map(h=>[h.no,h.name,h.cancelled]).join('|');
+ if(k!==sessionKey){sessionKey=k;abort=true;invalidate();confirmIdentity.checked=false;observed.value='';horse.replaceChildren();for(let h of r.horses.filter(h=>!h.cancelled)){let o=E('option',h.no+' '+h.name);o.value=h.no;horse.append(o)}selectionLabel.textContent=r.date+' '+r.venue+' '+r.race+'R';}
+}
+setInterval(install,1200);install();
 })();
 
 </script>
