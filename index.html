@@ -1456,4 +1456,119 @@ setInterval(()=>{try{compareDraw()}catch(e){}},1500);
 </script>
 
 
+
+<script>
+// KeibaAI staged race outlook v1
+(function(){
+'use strict';
+const E=(tag,text)=>{let e=document.createElement(tag);if(text!=null)e.textContent=text;return e};
+const STAGES=[['スタート直後',.06],['1コーナー相当',.25],['3コーナー相当',.63],['4コーナー相当',.80],['最後の直線・ゴール',1]];
+const LEVELS=['持ったまま','軽く促す','強く追う','全力で追う'];
+const COLORS=['#86efac','#fde68a','#fdba74','#fca5a5'];
+const median=xs=>{let a=[...xs].sort((x,y)=>x-y),i=Math.floor(a.length/2);return a.length%2?a[i]:(a[i-1]+a[i])/2};
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+function sameRace(a,b){return a&&b&&a.date===b.date&&a.venue===b.venue&&String(a.race)===String(b.race)}
+function rowsFrom(r,nos,splits){
+ if(!r||!Array.isArray(r.horses)||!Array.isArray(nos)||nos.length<3||!Array.isArray(splits)||splits.length!==nos.length)return null;
+ let hs=r.horses.filter(h=>!h.cancelled),ids=nos.map(String);
+ if(hs.length!==ids.length||new Set(ids).size!==ids.length||hs.some(h=>!ids.includes(String(h.no))))return null;
+ let out=[];
+ for(let i=0;i<ids.length;i++){
+  let s=splits[i],h=hs.find(h=>String(h.no)===ids[i]);
+  if(!h||!Array.isArray(s)||s.length<4||s[0]!==0||!s.every((v,j)=>Number.isFinite(v)&&(j===0||v>s[j-1])))return null;
+  out.push({no:ids[i],name:h.name,style:h.style,s});
+ }
+ if(out.some(x=>x.s.length!==out[0].s.length))return null;
+ return out;
+}
+function manual(r,l){
+ if(!sameRace(r,l?.cfg)||!l.visual_splits||!Array.isArray(l.cfg.horses)||!Array.isArray(l.visual_order))return null;
+ if(l.cfg.horses.some(h=>!r.horses.some(x=>!x.cancelled&&String(x.no)===String(h.no)&&String(x.name)===String(h.name))))return null;
+ let nos=l.cfg.horses.map(h=>h.no),rows=rowsFrom(r,nos,nos.map(n=>l.visual_splits[n]));
+ if(!rows||l.visual_order.length!==rows.length||new Set(l.visual_order.map(String)).size!==rows.length)return null;
+ let end=[...rows].sort((a,b)=>a.s.at(-1)-b.s.at(-1)).map(h=>h.no);
+ if(end.some((n,i)=>n!==String(l.visual_order[i])))return null;
+ return {rows,pace:l.visual_pace||'不明',source:'手動試行の3Dリプレイと同一結果',at:l.at||'',video:l.cfg.horses.some(h=>h.keibaVideo?.length)};
+}
+function automatic(r){
+ let v=r?.keiba_v3,x=v?.replay;
+ if(!x||!Array.isArray(x.times)||!Array.isArray(x.nos)||x.times.some(t=>!Array.isArray(t)||t.length!==6))return null;
+ let rows=rowsFrom(r,x.nos,x.times.map(t=>[0,...t]));if(!rows)return null;
+ return {rows,pace:x.pace===1?'ハイ':x.pace===-1?'スロー':x.pace===0?'ミドル':'不明',source:'V3自動保存・展開モデルの1試行',at:v.snapshot||'',video:false};
+}
+function timeAt(s,p){let q=clamp(p,0,1)*(s.length-1),i=Math.floor(q);return i>=s.length-1?s.at(-1):s[i]+(s[i+1]-s[i])*(q-i)}
+function progressAt(s,t){if(t<=0)return 0;for(let i=1;i<s.length;i++)if(t<s[i])return ((i-1)+(t-s[i-1])/(s[i]-s[i-1]))/(s.length-1);return 1}
+function stage(rows,p){
+ let clock=Math.min(...rows.map(h=>timeAt(h.s,p)));
+ let result=rows.map(h=>({...h,p:progressAt(h.s,clock),cross:timeAt(h.s,p)}));
+ // At the finish use the actual finish times, not all horses' saturated progress.
+ if(p===1)return result.sort((a,b)=>a.cross-b.cross||Number(a.no)-Number(b.no));
+ return result.sort((a,b)=>b.p-a.p||a.cross-b.cross||Number(a.no)-Number(b.no));
+}
+function analyze(rows){
+ let stages=STAGES.map(([name,p])=>({name,p,order:stage(rows,p)})),c4=stages[3].order,finish=stages[4].order;
+ let duration=median(rows.map(h=>timeAt(h.s,1)-timeAt(h.s,.8))),mid=median(rows.map(h=>timeAt(h.s,.8)-timeAt(h.s,.6)));
+ let leader=c4[0].cross;
+ const horses=finish.map((h,i)=>{
+  let idx=c4.findIndex(x=>x.no===h.no),fourth=c4[idx];
+  let deficit=Math.max(0,fourth.cross-leader)/duration;
+  let last=timeAt(h.s,1)-timeAt(h.s,.8),before=timeAt(h.s,.8)-timeAt(h.s,.6);
+  let surge=Math.max(0,before/last-mid/duration);
+  let near=c4.some(x=>x.no!==h.no&&Math.abs(x.cross-fourth.cross)/duration<.035);
+  // Heuristic animation pressure, not a measured jockey action or a calibrated physical quantity.
+  let demand=clamp(deficit/.20,0,1)*.65+clamp(surge/.10,0,1)*.25+(near?.10:0);
+  let level=demand<.18?1:demand<.36?2:demand<.60?3:4;
+  let reasons=[];if(deficit>=.08)reasons.push('4Cで先頭との差あり');else if(idx===0)reasons.push('4C先頭');else reasons.push('4C先頭圏');
+  if(surge>=.035)reasons.push('終盤の相対的な加速');if(near)reasons.push('接近馬あり');
+  let gain=idx-i;
+  return {...h,corner:idx+1,rank:i+1,gain,level,reasons};
+ });
+ return {stages,horses};
+}
+if(typeof module==='object'&&module.exports){module.exports={timeAt,progressAt,stage,analyze,manual,automatic};return}
+let host,selector,panel,lastSig='',choice='auto',lastRace='';
+function currentRace(){try{return current()}catch{return null}}
+function currentLast(){try{return last}catch{return null}}
+function chip(h,lead){const s=E('span',h.no+'番');s.style.cssText='display:inline-block;padding:5px 9px;border-radius:7px;margin:2px 1px;font-weight:700;'+(lead?'background:#376857;color:#fff':'background:#29394c;color:#e4eaf2');s.title=h.name;return s}
+function render(){
+ let r=currentRace();if(!r)return;
+ if(!host){let anchor=document.getElementById('keiba-track')||document.getElementById('keiba-v3-panel')||document.getElementById('horses')?.closest('section')||document.getElementById('raceMeta')?.closest('section');if(!anchor)return;
+  host=E('section');host.id='keiba-staged-outlook';anchor.after(host);
+  selector=E('select');selector.style.cssText='max-width:100%;';for(let [v,t] of [['auto','自動予想の展開（V3）'],['manual','直近の手動シミュレーション']]){let o=E('option',t);o.value=v;selector.append(o)}
+  selector.onchange=()=>{choice=selector.value;lastSig='';render()};panel=E('div');
+  host.append(E('h2','展開予想・最後の追い方'),selector,panel);
+ }
+ let a=automatic(r),m=manual(r,currentLast()),rk=JSON.stringify([r.date,r.venue,r.race]);
+ if(rk!==lastRace){lastRace=rk;choice=a?'auto':m?'manual':'auto';}
+ // When a manual rerun completes, switch to the new replay to keep what the user sees consistent.
+ if(m&&m.at&&host.dataset.manualAt!==m.at){host.dataset.manualAt=m.at;choice='manual';}
+ if(choice==='auto'&&!a&&m)choice='manual';
+ selector.value=choice;let state=choice==='auto'?a:m;
+ let sig=JSON.stringify([rk,r.completed,choice,state]);if(sig===lastSig)return;lastSig=sig;panel.replaceChildren();
+ if(!state){panel.append(E('p',choice==='auto'?'自動展開データ未取得。実行・再実行で手動展開を確認できます。':'選択レースで実行・再実行を押してください。'));return}
+ const d=analyze(state.rows);
+ panel.append(E('p',r.venue+' '+r.race+'R ／ '+state.pace+'ペース ／ '+state.source+(state.video?' ／ 映像補正入力あり':'')));
+ if(r.completed)panel.append(E('p','終了後の参考表示。実際の確定着順ではありません。'));
+ for(const [i,s] of d.stages.entries()){
+  const row=E('div');row.style.cssText='border-bottom:1px solid #405167;padding:12px 0;';
+  const title=E('strong',s.name);const sub=E('p','先頭：'+s.order[0].no+'番 '+s.order[0].name+(i>0?' ／ 2番手：'+s.order[1].no+'番 '+s.order[1].name:''));
+  sub.style.cssText='margin:6px 0;color:#b7c8db;font-size:.9em';
+  const flow=E('div');flow.style.cssText='display:flex;gap:2px;flex-wrap:wrap;align-items:center';
+  s.order.forEach((h,j)=>{if(j)flow.append(E('span','›'));flow.append(chip(h,j===0));});
+  row.append(title,sub,flow);panel.append(row);
+ }
+ panel.append(E('h3','最後の直線・馬ごとの追いレベル'));
+ let wrap=E('div');wrap.className='scroll';let table=E('table'),head=E('tr');
+ for(const s of ['馬番・馬名','4C→ゴール','追いレベル','判定要素'])head.append(E('th',s));table.append(head);
+ for(let h of d.horses){
+  let tr=E('tr'),level=E('td'),pill=E('span','Lv'+h.level+' '+LEVELS[h.level-1]);pill.style.cssText='color:'+COLORS[h.level-1]+';font-weight:700;white-space:nowrap';level.append(pill);
+  tr.append(E('td',h.no+' '+h.name),E('td',h.corner+'位→'+h.rank+'位'),level,E('td',h.reasons.join('・')));table.append(tr)
+ }
+ wrap.append(table);panel.append(wrap,E('small','各段階は距離比6・25・63・80・100%の模式位置で、実際のコースのコーナー位置ではありません。隊列はモデルの1試行（最多確率の展開ではない）。追いレベルは4Cの差・終盤の相対加速・接近馬から作る未検証の演出指標で、騎手の実際の動作・余力を測定したものではありません。確率・能力値・学習は変更しません。'));
+}
+setInterval(()=>{try{render()}catch(e){console.warn('展開表示',e.message)}},1200);
+try{render()}catch{}
+})();
+
+</script>
 </html>
