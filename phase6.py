@@ -341,3 +341,7 @@ process = _wrap_performance_upgrade(process)
 # KeibaAI V3 prospective integration v1
 from keiba_v3 import wrap as _keiba_v3_wrap
 process = _keiba_v3_wrap(process)
+
+# KeibaAI prospective model comparison v1
+from keiba_model_compare import wrap as _wrap_model_compare
+process = _wrap_model_compare(process)

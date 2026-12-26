@@ -1571,4 +1571,62 @@ try{render()}catch{}
 })();
 
 </script>
+<script>
+// KeibaAI model comparison v1
+(function(){
+'use strict';
+const names={early:'初期参考（8.3）',ability:'能力配点候補',flow:'展開モデル候補',current:'現行メイン'};
+const ks={win:'単勝',place:'複勝',pair:'馬連',wide:'ワイド'};
+const E=(tag,t)=>{let e=document.createElement(tag);if(t!=null)e.textContent=t;return e};
+const pct=v=>Number.isFinite(v)?(100*v).toFixed(1)+'%':'—';
+let host,stats=null,st=0,signature='',selected='current',scope='today';
+function table(headers,rows){
+ const wrap=E('div');wrap.className='scroll';const t=E('table'),th=E('tr');
+ headers.forEach(x=>th.append(E('th',x)));t.append(th);
+ rows.forEach(row=>{const tr=E('tr');row.forEach(x=>tr.append(E('td',x)));t.append(tr)});wrap.append(t);return wrap;
+}
+function select(options,value,cb){
+ let e=E('select');for(let [v,t] of Object.entries(options)){const o=E('option',t);o.value=v;e.append(o)}e.value=value;e.onchange=()=>{cb(e.value);signature='';render()};return e;
+}
+function render(){
+ let r;try{r=typeof current==='function'?current():null}catch{}
+ if(!host){const anchor=document.getElementById('raceMeta')?.closest('section')||document.getElementById('p6meta')?.closest('section')||document.querySelector('section');if(!anchor)return;host=E('section');host.id='keiba-model-comparison';anchor.after(host)}
+ const c=r?.model_compare,sig=JSON.stringify([r?.date,r?.venue,r?.race,c,stats,scope,selected]);
+ if(sig===signature)return;signature=sig;
+ host.replaceChildren(E('h2','4モデル比較'),E('small','同じ発走前データから比較。既存の自動予想・手動シミュレーションは変更しません。初期版は8.3の計算式を現在の入力で再現した参考モデルです。'));
+ if(r)host.append(E('p',r.date+' '+r.venue+' '+r.race+'R'));
+ if(c?.models){
+   const label=E('label','表示モデル ');label.append(select(names,selected,v=>selected=v));host.append(label);
+   const model=c.models[selected];
+   if(model){
+    host.append(E('p','発走前保存：'+new Date(c.at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+' ／ '+model.trials.toLocaleString()+'回'));
+    host.append(table(['種類','馬番','モデル確率'],Object.keys(ks).map(k=>[ks[k],model.picks[k].choice,pct(model.picks[k].p)])));
+    const detail=E('details');detail.append(E('summary','全馬の単勝・複勝確率'));
+    detail.append(table(['馬番','馬名','単勝','複勝'],Object.keys(model.win).sort((a,b)=>model.win[b]-model.win[a]).map(no=>[no,r.horses?.find(h=>String(h.no)===no)?.name||'',pct(model.win[no]),pct(model.place[no])])));
+    host.append(detail, E('h3','予測比較'),table(['モデル','単勝','複勝','馬連','ワイド'],Object.entries(names).map(([m,n])=>[n,...Object.keys(ks).map(k=>{const p=c.models[m].picks[k];return p.choice+' '+pct(p.p)})])));
+    host.append(E('small',c.outcome?'結果照合済み（同着・出走頭数変更等を除外）':'結果未照合／対象外。確率は的中保証ではありません。'));
+   }
+ }else host.append(E('p','発走前の4モデル比較データ未保存。終了後の再計算による検証はしません。'));
+ host.append(E('h3','実績比較（各券種・各レース1点）'));
+ if(!stats?.all){host.append(E('p',stats?.error?'比較集計エラー：'+stats.error:'比較データ未取得。次の自動更新を確認してください。'));return}
+ const options={today:'今日（日本時間）',all:'累計'};Object.keys(stats.venues||{}).forEach(v=>options['venue:'+v]=v+'（累計）');
+ if(!(scope in options))scope='today';
+ host.append(select(options,scope,v=>scope=v));
+ const data=scope==='all'?stats.all:scope==='today'?stats.today:stats.venues[scope.slice(6)];
+ if(!data)return;
+ host.append(E('p','保存 '+data.saved+'R／照合 '+data.settled+'R／未照合・除外 '+(data.saved-data.settled)+'R'));
+ for(const [k,n] of Object.entries(ks)){
+   host.append(E('h4',n),table(['モデル','的中数','的中率','仮想回収率','払戻確認数'],Object.entries(names).map(([m,name])=>{const s=data.stats[m][k];return [name,s.hit+'/'+s.n,pct(s.n?s.hit/s.n:null),pct(s.roi_n?s.return_yen/(s.roi_n*100):null),s.roi_n+'/'+s.n]})));
+ }
+ host.append(E('small','複勝のモデルは5〜7頭で2着以内、8頭以上で3着以内。公式払戻による対象馬の照合ができない複勝、および5頭未満は対象外。すべて仮想100円。初期版と候補2種は各5万回、現行は保存時の試行数。検証結果が出るまで自動採用はしません。'));
+}
+let busy=false;
+async function tick(){
+ if(!busy&&Date.now()-st>30000){busy=true;st=Date.now();try{let res=await fetch('data/stats.json?compare='+st,{cache:'no-store'});if(res.ok)stats=(await res.json()).model_compare||null}catch{}finally{busy=false}}
+ render();
+}
+setInterval(tick,2000);tick();
+})();
+
+</script>
 </html>
