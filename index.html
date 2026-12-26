@@ -1629,4 +1629,36 @@ setInterval(tick,2000);tick();
 })();
 
 </script>
+<script>
+// KeibaAI accuracy first v1
+(function(){
+'use strict';
+const ks={win:'単勝',place:'複勝',pair:'馬連',wide:'ワイド'};
+const names={current:'現行',early:'初期型',ability:'能力査定',flow:'展開型'};
+const E=(tag,t)=>{const e=document.createElement(tag);if(t!=null)e.textContent=t;return e};
+const pct=x=>Number.isFinite(x)?(x*100).toFixed(1)+'%':'—';
+let host,stats,last=0,sig='',busy=false;
+function table(head,rows){const w=E('div');w.className='scroll';w.style.overflowX='auto';const t=E('table'),h=E('tr');head.forEach(x=>h.append(E('th',x)));t.append(h);rows.forEach(row=>{const tr=E('tr');row.forEach(x=>tr.append(E('td',x)));t.append(tr)});w.append(t);return w}
+function render(){
+ let r;try{r=typeof current==='function'?current():null}catch{}
+ if(!host){const anchor=document.getElementById('keiba-model-comparison')||document.getElementById('raceMeta')?.closest('section')||document.querySelector('section');if(!anchor)return;host=E('section');host.id='keiba-accuracy-first';anchor.before(host)}
+ const c=r?.accuracy_first;const key=JSON.stringify([r?.date,r?.venue,r?.race,c,stats]);if(key===sig)return;sig=key;
+ host.replaceChildren(E('h2','精度優先・予測検証'),E('small','各券種の発走前予測を別々に比較。検証で改善したモデルだけ採用し、未検証は現行モデルを参考表示。'));
+ if(r)host.append(E('p',r.date+' '+r.venue+' '+r.race+'R'));
+ if(c?.picks){
+  host.append(table(['券種','予測馬番','モデル確率','検証信頼度','採用モデル'],Object.keys(ks).map(k=>{const p=c.picks[k];return [ks[k],p.choice,pct(p.p),p.grade,names[p.model]||p.model]})));
+  const details=E('details');details.append(E('summary','信頼度の根拠'));
+  details.append(table(['券種','比較範囲','実測','保守的下限','日数'],Object.keys(ks).map(k=>{const p=c.picks[k];return [ks[k],p.scope==='global'?'全場':p.scope,p.hits+'/'+p.n+' ('+pct(p.rate)+')',pct(p.lower),String(p.days)]})));
+  host.append(details,E('small','同じモデル・券種・10ポイント確率帯の過去結果。A/Sは40件・5日以上かつ保守的下限70/80%以上。統計的な目安であり、的中保証ではありません。'));
+ }else host.append(E('p','発走前の精度優先データ未保存。次の更新を確認してください。'));
+ const policy=stats?.policy;
+ if(policy?.global){host.append(E('h3','モデル検証の進捗'),table(['券種','全場モデル','状態','検証件数'],Object.keys(ks).map(k=>{const p=policy.global[k];return [ks[k],names[p.model],p.status,p.n+'/'+p.need]})));}
+ if(stats?.all){host.append(E('h3','採用方式の累計実績'),table(['券種','件数','精度優先','同じレースの現行'],Object.keys(ks).map(k=>{const s=stats.all.stats[k];return [ks[k],String(s.n),pct(s.n?s.hit/s.n:null),pct(s.n?s.base_hit/s.n:null)]}))); }
+ host.append(E('small','比較記録は継続保存。日中はモデル採用方針を固定し、結果を後から見て予想を変更しません。'));
+}
+async function tick(){if(!busy&&Date.now()-last>30000){busy=true;last=Date.now();try{const x=await fetch('data/stats.json?accuracy='+last,{cache:'no-store'});if(x.ok)stats=(await x.json()).accuracy_first}catch{}finally{busy=false}}render()}
+setInterval(tick,2000);tick();
+})();
+
+</script>
 </html>

@@ -345,3 +345,7 @@ process = _keiba_v3_wrap(process)
 # KeibaAI prospective model comparison v1
 from keiba_model_compare import wrap as _wrap_model_compare
 process = _wrap_model_compare(process)
+
+# KeibaAI accuracy first v1
+from keiba_accuracy_first import wrap as _wrap_accuracy_first
+process = _wrap_accuracy_first(process)
