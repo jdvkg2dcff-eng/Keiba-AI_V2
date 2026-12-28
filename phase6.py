@@ -193,7 +193,7 @@ def process(races,current,history,now,raw,history_dir,state_path):
  enhance(races,current,history,now)
  from netkeiba_source import enrich
  enrich(races,now)
- from observations import merge
+ from keiba_official_replay import merge
  merge(races,now)
  for r in races:
   r['coverage']=round(avg([sum(w for k,w in W.items() if val(h['ratings'].get(k)))/100 for h in r['horses']]),3)
@@ -246,27 +246,13 @@ def process(races,current,history,now,raw,history_dir,state_path):
   elif k in ledger:r['analysis']= {x:ledger[k][x] for x in ('trials','stars','grade','pair','wide','win','coverage')}
   if k in outcomes and k in ledger and k not in actual:ledger[k].pop('final_active',None)
  # Historical replay is separate from live ledger; use at most 12 recent completed races per run.
- replay=state.setdefault('replay-raceflow-v2',{}); byday=defaultdict(dict); mm=defaultdict(dict)
- for hh,rr in history:
-  for h in hh:byday[h['競走年月日']][(key(h),h['馬番'])]=h
-  for m in rr:mm[m['競走年月日']][key(m)]=m
- today=now.strftime('%Y%m%d'); days=sorted((d for d in byday if d<today),reverse=True)[:7]; budget=12
- for d in days:
-  if budget<=0:break
-  day=([h for h in byday[d].values()],[m for m in mm[d].values()]); prior=[([h for h in hh if h['競走年月日']<d],[m for m in rr if m['競走年月日']<d]) for hh,rr in history]
-  replay_now=datetime.strptime(d,'%Y%m%d').replace(tzinfo=now.tzinfo)+timedelta(days=1)
-  pending=[m for m in day[1] if f'{d[:4]}-{d[4:6]}-{d[6:]}|{m["競馬場"]}|{int(m["レース番号"])}' not in replay]
-  if not pending:continue
-  chosen={key(m) for m in pending[:budget]}; subset=([h for h in day[0] if key(h) in chosen],[m for m in day[1] if key(m) in chosen]); rr=build(subset,prior,replay_now); enhance(rr,subset,prior,replay_now)
-  for r in rr:
-   k=rid(r); rows=[h for h in subset[0] if key(h)==(d,r['venue'],r['race'])]; winners=[str(h['馬番']) for h in rows if rank(h)==1]; r['horses']=[h for h in r['horses'] if any(int(x['馬番'])==h['no'] and rank(x) for x in rows)];
-   for h in r['horses']:h['ratings'].pop('bias',None)
-   if len(winners)!=1 or len(r['horses'])<3 or not {1,2,3}.issubset({rank(h) for h in rows}):continue
-   f=simulate(r,1.,50000,42)
-   if not f or winners[0] not in f['win']:continue
-   p=f['win']; winner=winners[0]; replay[k]={'brier':sum((v-(no==winner))**2 for no,v in p.items()),'uniform_brier':1-1/len(p),'logloss':-math.log(max(1e-9,p[winner])),'hit':max(p,key=p.get)==winner}; budget-=1
-   if budget<=0:break
- replay_stats={'n':len(replay),'brier':avg([x['brier'] for x in replay.values()]),'uniform_brier':avg([x['uniform_brier'] for x in replay.values()]),'top1':avg([int(x['hit']) for x in replay.values()]),'trials':50000,'note':'過去日付のみの再構成。確定出走馬・当日馬場と馬体重を使用、発走前保存ではない。'}
+ # KeibaAI official replay v1
+ from keiba_official_replay import run as _official_replay
+ try:
+     replay_stats = _official_replay(state, history, now, build, enhance, simulate)
+ except Exception as _replay_error:
+     print("Historical validation deferred:", type(_replay_error).__name__, flush=True)
+     replay_stats = {"n": 0, "note": "過去検証は今回保留。実予測の更新を継続します。"}
  summary={'updated_at':now.isoformat(),'settled':len(settled),'brier':avg(brier),'stats':stats,'scale':scale,'validation':validation,'forecast_count':len(ledger),'replay':replay_stats,'note':'発走前に保存した予測のみ。仮想各100円、取消・同着等は完全対応未検証。S/Aは検証条件を満たした場合のみ。信頼度は的中保証ではない。'}
  state['outcomes']={k:v for k,v in outcomes.items() if k in ledger}; tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(state,ensure_ascii=False,allow_nan=False));tmp.replace(path); return summary
 

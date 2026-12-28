@@ -1,6 +1,6 @@
-<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeibaAI V2</title><style>body{font:15px system-ui;background:#101827;color:#e4eaf2;max-width:1100px;margin:auto;padding:16px}section{background:#1b293a;border-radius:12px;padding:16px;margin:12px 0}input,select,button{font:inherit;padding:8px;background:#26394c;color:white;border:1px solid #52667b;border-radius:6px}button{cursor:pointer}button.primary{background:#187b64}table{border-collapse:collapse;width:100%;white-space:nowrap}td,th{padding:8px;border-bottom:1px solid #405167;text-align:right}td:nth-child(2){text-align:left}.scroll{overflow:auto}label{display:inline-block;margin:6px}small{color:#aab9ca}h1{color:#7ee2c4}input[type=number]{width:80px}</style><h1>KeibaAI V2 — 8.6</h1><p>独立能力モデル・ブラウザ内モンテカルロ</p><section><label>競馬データを読み込む（ZIP・CSV・JSON共通） <input id="narCsv" type="file" multiple accept=".zip,.csv,.json,application/zip,text/csv,application/json"></label><p><small>公式ZIPを解凍せず選択できます。CSVを1つずつ追加することも可能。過去日付のZIPも追加可能。データは端末内のみ。終了後の集計値には結果混入の可能性があり、事前予測の検証には発走前保存データが必要です。</small></p><button id="clearCsv">読み込みデータをクリア</button><p id="csvStatus" role="status"></p><p id="raceMeta"></p><input id="file" type="file" hidden><button id="reload">最新データ取得</button><label>日付 <select id="date"></select></label><label>競馬場 <select id="venue"></select></label><label>レース <select id="race"></select></label><p id="source"></p><small>サンプルは架空。実データはJSONを読み込むか、同一サイトの data/races.json を更新してください。</small></section><section><h2>Phase 6 自動分析</h2><p id="p6meta"></p><div id="p6pairs" class="scroll"></div><h3>全レース条件抽出</h3><div id="p6all" class="scroll"></div><h3>発走前予測の検証・仮想回収率</h3><div id="p6stats" class="scroll">未取得</div></section><section><h2>実行条件</h2><label>試行数 <select id="trials"><option>100000</option><option selected>500000</option><option>1000000</option></select></label><label>ペース <select id="pace"><option value="auto">自動</option><option value="slow">スロー</option><option value="middle">ミドル</option><option value="high">ハイ</option></select></label><label><input type="checkbox" id="condition" checked>当日補正</label><label><input type="checkbox" id="bias" checked>馬場バイアス</label><label>乱数 <select id="mode"><option value="random">毎回ランダム</option><option value="fixed">固定</option></select></label><label>シード <input id="seed" type="number" value="12345"></label><button class="primary" id="run">実行・再実行</button><button id="cancel">中止</button><progress id="progress" max="1" value="0"></progress><p id="status" role="status"></p></section><section><h2>出走馬・能力データ</h2><div id="horses" class="scroll"></div><small>各項目0〜100の正規化済み評価。空欄は中立値50で補完し、欠損数を表示。補正の係数は未校正の初期値。</small></section><section><h2>結果</h2><div id="result" class="scroll"></div><label>組合せ <select id="bet"><option>馬連</option><option>馬単</option><option>ワイド</option><option>三連複</option><option>三連単</option></select></label><div id="combos" class="scroll"></div></section><section><h2>試行履歴</h2><button id="download">履歴JSON保存</button><button id="clear">履歴消去</button><div id="history" class="scroll"></div></section><section id="obsPanel"><h2>当日コンディション追加情報</h2><p id="obsStatus"></p><small>外部配信元の評価と手動観察を区別します。映像は端末内で再生するだけで、自動診断しません。入力値はこの試行用で、サーバーの学習には送信しません。</small><p><label>観察する馬 <select id="obsHorse"></select></label><label>項目 <select id="obsField"><option value="paddock">パドック</option><option value="warmup">返し馬</option><option value="body">馬体状態</option><option value="transport">輸送</option></select></label></p><label>評価 (0–100) <input id="obsScore" type="number" min="0" max="100"></label><label>根拠・出典 <input id="obsNote" maxlength="300"></label><button id="obsSave">今回の試行に反映</button><p><label>観察用動画（端末内） <input id="obsVideo" type="file" accept="video/*"></label></p><video id="obsPlayer" controls playsinline style="max-width:100%;max-height:260px" hidden></video><div id="obsDetails"></div></section><script>
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeibaAI V2</title><style>body{font:15px system-ui;background:#101827;color:#e4eaf2;max-width:1100px;margin:auto;padding:16px}section{background:#1b293a;border-radius:12px;padding:16px;margin:12px 0}input,select,button{font:inherit;padding:8px;background:#26394c;color:white;border:1px solid #52667b;border-radius:6px}button{cursor:pointer}button.primary{background:#187b64}table{border-collapse:collapse;width:100%;white-space:nowrap}td,th{padding:8px;border-bottom:1px solid #405167;text-align:right}td:nth-child(2){text-align:left}.scroll{overflow:auto}label{display:inline-block;margin:6px}small{color:#aab9ca}h1{color:#7ee2c4}input[type=number]{width:80px}</style><h1>KeibaAI V2 — 8.6</h1><p>独立能力モデル・ブラウザ内モンテカルロ</p><section><label>競馬データを読み込む（ZIP・CSV） <input id="narCsv" type="file" multiple accept=".zip,.csv,application/zip,text/csv"></label><p><small>公式ZIPを解凍せず選択できます。CSVを1つずつ追加することも可能。過去日付のZIPも追加可能。データは端末内のみ。終了後の集計値には結果混入の可能性があり、事前予測の検証には発走前保存データが必要です。</small></p><button id="clearCsv">読み込みデータをクリア</button><p id="csvStatus" role="status"></p><p id="raceMeta"></p><input id="file" type="file" hidden><button id="reload">最新データ取得</button><label>日付 <select id="date"></select></label><label>競馬場 <select id="venue"></select></label><label>レース <select id="race"></select></label><p id="source"></p><small>実データは公式ZIP・CSVまたは最新データ取得で読み込みます。</small></section><section><h2>Phase 6 自動分析</h2><p id="p6meta"></p><div id="p6pairs" class="scroll"></div><h3>全レース条件抽出</h3><div id="p6all" class="scroll"></div><h3>発走前予測の検証・仮想回収率</h3><div id="p6stats" class="scroll">未取得</div></section><section><h2>実行条件</h2><label>試行数 <select id="trials"><option>100000</option><option selected>500000</option><option>1000000</option></select></label><label>ペース <select id="pace"><option value="auto">自動</option><option value="slow">スロー</option><option value="middle">ミドル</option><option value="high">ハイ</option></select></label><label><input type="checkbox" id="condition" checked>当日補正</label><label><input type="checkbox" id="bias" checked>馬場バイアス</label><label>乱数 <select id="mode"><option value="random">毎回ランダム</option><option value="fixed">固定</option></select></label><label>シード <input id="seed" type="number" value="12345"></label><button class="primary" id="run">実行・再実行</button><button id="cancel">中止</button><progress id="progress" max="1" value="0"></progress><p id="status" role="status"></p></section><section><h2>出走馬・能力データ</h2><div id="horses" class="scroll"></div><small>各項目0〜100の正規化済み評価。空欄は中立値50で補完し、欠損数を表示。補正の係数は未校正の初期値。</small></section><section><h2>結果</h2><div id="result" class="scroll"></div><label>組合せ <select id="bet"><option>馬連</option><option>馬単</option><option>ワイド</option><option>三連複</option><option>三連単</option></select></label><div id="combos" class="scroll"></div></section><section><h2>試行履歴</h2><button id="download" hidden>履歴JSON保存</button><button id="clear">履歴消去</button><div id="history" class="scroll"></div></section><section id="obsPanel" hidden><h2>当日コンディション追加情報</h2><p id="obsStatus"></p><small>外部配信元の評価と手動観察を区別します。映像は端末内で再生するだけで、自動診断しません。入力値はこの試行用で、サーバーの学習には送信しません。</small><p><label>観察する馬 <select id="obsHorse"></select></label><label>項目 <select id="obsField"><option value="paddock">パドック</option><option value="warmup">返し馬</option><option value="body">馬体状態</option><option value="transport">輸送</option></select></label></p><label>評価 (0–100) <input id="obsScore" type="number" min="0" max="100"></label><label>根拠・出典 <input id="obsNote" maxlength="300"></label><button id="obsSave">今回の試行に反映</button><p><label>観察用動画（端末内） <input id="obsVideo" type="file" accept="video/*"></label></p><video id="obsPlayer" controls playsinline style="max-width:100%;max-height:260px" hidden></video><div id="obsDetails"></div></section><script>
 const $=id=>document.getElementById(id), W={recent:25,sp:10,klass:10,distance:10,going:9,time:8,jockey:8,pace:8,bias:5,gate:4,weight:3}, C={body:30,paddock:30,rest:20,warmup:15,transport:5}; const keys=Object.keys(W), ck=Object.keys(C); let races=[],worker=null,last=null,history=[];try{history=JSON.parse(localStorage.getItem('keiba_history')||'[]')}catch{};const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const valid=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100;const score=(obj,w,exclude=[])=>{let sum=0,den=0;for(const [k,v] of Object.entries(w)){if(exclude.includes(k))continue;sum+=(valid(obj?.[k])?obj[k]:50)*v;den+=v}return sum/den};
-function sample(){return [{date:'2026-12-16',venue:'デモ競馬場',race:1,source:'架空データ',horses:Array.from({length:8},(_,i)=>({no:i+1,name:'サンプル馬'+(i+1),style:['front','stalk','close'][i%3],ratings:Object.fromEntries(keys.map((k,j)=>[k,Math.max(20,85-i*6+(j%3)*3)])),condition:{body:60-i,rest:55},odds:null}))}]};function load(x){if(!Array.isArray(x)||!x.length)throw Error('配列が必要');for(const r of x){if(!r.date||!r.venue||!r.race||!Array.isArray(r.horses)||r.horses.length<3||r.horses.length>24||new Set(r.horses.map(h=>String(h.no))).size!==r.horses.length||r.horses.some(h=>!Number.isInteger(h.no)||h.no<1||!h.name))throw Error('レース形式が不正')}races=x; options('date',races.map(r=>r.date));changeDate()};function options(id,x){$(id).innerHTML=[...new Set(x)].map(v=>`<option>${esc(v)}</option>`).join('')};function changeDate(){options('venue',races.filter(r=>r.date===$('date').value).map(r=>r.venue));changeVenue()};function changeVenue(){options('race',races.filter(r=>r.date===$('date').value&&r.venue===$('venue').value).map(r=>r.race));show()};function current(){return races.find(r=>r.date===$('date').value&&r.venue===$('venue').value&&String(r.race)===$('race').value)};function show(){const r=current();renderObservations(r);p6show(r);last=null;$('result').innerHTML='';$('combos').innerHTML='';$('raceMeta').textContent=[r.name,r.distance? r.distance+'m':'',r.going,r.time,r.completed?'終了後データ・参考分析のみ':''].filter(Boolean).join(' / ');$('source').textContent=(r.source||'出典未登録')+' / '+(r.updated_at||'更新時刻未登録');$('horses').innerHTML='<table><tr><th>馬番</th><th>馬名</th><th>能力</th><th>能力欠損/11</th><th>体調欠損/5</th><th>代理評価</th><th>馬体重</th><th>過去走数</th><th>取消</th>'+keys.concat(ck.map(k=>'c:'+k)).map(k=>'<th>'+ (labels[k]||k)+'</th>').join('')+'</tr>'+r.horses.map((h,i)=>`<tr><td>${h.no}</td><td>${esc(h.name)}</td><td>${score(h.ratings,r.adaptive_weights||W).toFixed(1)}</td><td>${keys.filter(k=>!valid(h.ratings?.[k])).length}</td><td>${ck.filter(k=>!valid(h.condition?.[k])).length}</td><td title="${esc(Object.entries(h.feature_provenance||{}).map(([k,v])=>(labels[k]||k)+': '+v).join(' / '))}">${esc(Object.keys(h.feature_provenance||{}).map(k=>labels[k]||k).join('、')||'—')}</td><td>${h.details?.weight??"—"} ${h.details?.change==null?"":`(${h.details.change>0?"+":""}${h.details.change})`}</td><td>${h.details?.priorRuns??"—"}</td><td><input type=checkbox data-i=${i} data-k=cancelled ${h.cancelled?'checked':''}></td>${keys.concat(ck.map(k=>'c:'+k)).map(k=>`<td><input type=number min=0 max=100 data-i=${i} data-k=${k} value="${valid(k.startsWith('c:')?h.condition?.[k.slice(2)]:h.ratings?.[k])?(k.startsWith('c:')?h.condition[k.slice(2)]:h.ratings[k]):''}"></td>`).join('')}</tr>`).join('')+'</table>';$('horses').querySelectorAll('input').forEach(el=>el.onchange=()=>{let h=r.horses[+el.dataset.i],k=el.dataset.k;if(k==='cancelled')h.cancelled=el.checked;else{let obj=k.startsWith('c:')?(h.condition??={}):(h.ratings??={});let v=el.value===''?null:+el.value;obj[k.replace('c:','')]=valid(v)?v:null}show()})};
+function sample(){return [{date:'2026-12-16',venue:'デモ競馬場',race:1,source:'架空データ',horses:Array.from({length:8},(_,i)=>({no:i+1,name:'サンプル馬'+(i+1),style:['front','stalk','close'][i%3],ratings:Object.fromEntries(keys.map((k,j)=>[k,Math.max(20,85-i*6+(j%3)*3)])),condition:{body:60-i,rest:55},odds:null}))}]};function load(x){if(!Array.isArray(x)||!x.length)throw Error('配列が必要');for(const r of x){if(!r.date||!r.venue||!r.race||!Array.isArray(r.horses)||r.horses.length<3||r.horses.length>24||new Set(r.horses.map(h=>String(h.no))).size!==r.horses.length||r.horses.some(h=>!Number.isInteger(h.no)||h.no<1||!h.name))throw Error('レース形式が不正')}races=x; options('date',races.map(r=>r.date));changeDate()};function options(id,x){$(id).innerHTML=[...new Set(x)].map(v=>`<option>${esc(v)}</option>`).join('')};function changeDate(){options('venue',races.filter(r=>r.date===$('date').value).map(r=>r.venue));changeVenue()};function changeVenue(){options('race',races.filter(r=>r.date===$('date').value&&r.venue===$('venue').value).map(r=>r.race));show()};function current(){return races.find(r=>r.date===$('date').value&&r.venue===$('venue').value&&String(r.race)===$('race').value)};function show(){const r=current();renderObservations(r);p6show(r);last=null;$('result').innerHTML='';$('combos').innerHTML='';$('raceMeta').textContent=[r.name,r.distance? r.distance+'m':'',r.going,r.time,r.completed?'終了後データ・参考分析のみ':''].filter(Boolean).join(' / ');$('source').textContent=(r.source||'出典未登録')+' / '+(r.updated_at||'更新時刻未登録');$('horses').innerHTML='<table><tr><th>馬番</th><th>馬名</th><th>能力</th><th>能力欠損/11</th><th>体調欠損/5</th><th>代理評価</th><th>馬体重</th><th>過去走数</th><th>取消</th>'+keys.concat(ck.filter(k=>!['paddock','warmup'].includes(k)).map(k=>'c:'+k)).map(k=>'<th>'+ (labels[k]||k)+'</th>').join('')+'</tr>'+r.horses.map((h,i)=>`<tr><td>${h.no}</td><td>${esc(h.name)}</td><td>${score(h.ratings,r.adaptive_weights||W).toFixed(1)}</td><td>${keys.filter(k=>!valid(h.ratings?.[k])).length}</td><td>${ck.filter(k=>!['paddock','warmup'].includes(k)&&!valid(h.condition?.[k])).length}</td><td title="${esc(Object.entries(h.feature_provenance||{}).map(([k,v])=>(labels[k]||k)+': '+v).join(' / '))}">${esc(Object.keys(h.feature_provenance||{}).map(k=>labels[k]||k).join('、')||'—')}</td><td>${h.details?.weight??"—"} ${h.details?.change==null?"":`(${h.details.change>0?"+":""}${h.details.change})`}</td><td>${h.details?.priorRuns??"—"}</td><td><input type=checkbox data-i=${i} data-k=cancelled ${h.cancelled?'checked':''}></td>${keys.concat(ck.filter(k=>!['paddock','warmup'].includes(k)).map(k=>'c:'+k)).map(k=>`<td><input type=number min=0 max=100 data-i=${i} data-k=${k} value="${valid(k.startsWith('c:')?h.condition?.[k.slice(2)]:h.ratings?.[k])?(k.startsWith('c:')?h.condition[k.slice(2)]:h.ratings[k]):''}"></td>`).join('')}</tr>`).join('')+'</table>';$('horses').querySelectorAll('input').forEach(el=>el.onchange=()=>{let h=r.horses[+el.dataset.i],k=el.dataset.k;if(k==='cancelled')h.cancelled=el.checked;else{let obj=k.startsWith('c:')?(h.condition??={}):(h.ratings??={});let v=el.value===''?null:+el.value;obj[k.replace('c:','')]=valid(v)?v:null}show()})};
 $('date').onchange=changeDate;$('venue').onchange=changeVenue;$('race').onchange=show;$('file').onchange=async e=>{try{load(JSON.parse(await e.target.files[0].text()))}catch(e){$('status').textContent=e.message}};$('reload').onclick=async()=>{try{let res=await fetch('data/races.json',{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);load(await res.json());$('status').textContent='更新成功'}catch(e){$('status').textContent='取得失敗: '+e.message}};
 function engine(){
  onmessage=e=>{
@@ -42,8 +42,8 @@ function engine(){
  postMessage({counts,combos,n,seed,visual_order,visual_splits,visual_pace,engine_version:'raceflow-v2'})
  }
 };
-$('run').onclick=()=>{if(worker)return;let r=current(),hs=(window.KeibaVideoImport?window.KeibaVideoImport.horses(r):r.horses).filter(h=>!h.cancelled);if(hs.length<3){$('status').textContent='出走馬3頭以上が必要';return}let cond=$('condition').checked,bias=$('bias').checked,n=+$('trials').value,seed=$('mode').value==='random'?crypto.getRandomValues(new Uint32Array(1))[0]:+$('seed').value>>>0;$('seed').value=seed;let horses=hs.map(h=>{let missing=keys.filter(k=>!valid(h.ratings?.[k])).length;return {...h,score:score(h.ratings,r.adaptive_weights||W,[...(r.adaptive_weights?[]:['weight']),...(!bias?['bias']:[])])+(cond?(score({...h.condition,body:h.condition?.body??h.ratings?.weight},C)-50)*.12:0),noise:(9+missing*.45+(cond?ck.filter(k=>!valid(h.condition?.[k])).length*.25:0))*(r.noise_scale||1)}});let cfg={horses,n,seed,distance:r.distance,pace:$('pace').value,cond,bias,date:r.date,venue:r.venue,race:r.race,source:r.source};let url=URL.createObjectURL(new Blob(['('+engine.toString()+')()'],{type:'text/javascript'}));worker=new Worker(url);URL.revokeObjectURL(url);$('status').textContent='計算中';$('run').disabled=true;worker.onmessage=e=>{if('progress'in e.data){$('progress').value=e.data.progress;return}last={...e.data,cfg,at:new Date().toISOString()};history.push(last);try{localStorage.setItem('keiba_history',JSON.stringify(history.slice(-10)))}catch{};worker.terminate();worker=null;$('run').disabled=false;$('progress').value=1;$('status').textContent=n.toLocaleString()+'回完了';results();hist()};worker.onerror=e=>{worker.terminate();worker=null;$('run').disabled=false;$('status').textContent='計算エラー '+e.message};worker.postMessage(cfg)};$('cancel').onclick=()=>{if(worker){worker.terminate();worker=null;$('run').disabled=false;$('status').textContent='中止'}};
-const pct=(x,n)=>(100*x/n).toFixed(2)+'%';function results(){if(!last)return;window.KeibaVideoImport?.record(last);p6local(last);let {counts,n,cfg}=last;let rows=cfg.horses.map((h,i)=>({h,c:counts[i]})).sort((a,b)=>b.c[0]-a.c[0]);$('result').innerHTML='<p>'+esc(cfg.venue)+' '+cfg.race+'R / '+n.toLocaleString()+'回 / seed '+last.seed+'</p><table><tr><th>馬番</th><th>馬名</th><th>1着</th><th>2着</th><th>3着</th><th>連対</th><th>3着内</th></tr>'+rows.map(({h,c})=>`<tr><td>${h.no}</td><td>${esc(h.name)}</td>${[c[0],c[1],c[2],c[0]+c[1],c[0]+c[1]+c[2]].map(x=>'<td>'+pct(x,n)+'</td>').join('')}</tr>`).join('')+'</table>';comb()};function comb(){if(!last)return;let entries=Object.entries(last.combos[$('bet').value]).sort((a,b)=>b[1]-a[1]);$('combos').innerHTML='<table><tr><th>組合せ</th><th>試行割合</th></tr>'+entries.slice(0,100).map(([k,v])=>`<tr><td>${k}</td><td>${pct(v,last.n)}</td></tr>`).join('')+'</table><small>上位100件。全成立組合せは履歴JSONに含まれます。</small>'};$('bet').onchange=comb;function hist(){$('history').innerHTML='<table><tr><th>日時</th><th>レース</th><th>試行</th><th>シード</th><th>最多1着</th></tr>'+history.slice().reverse().map(r=>{let m=Math.max(...r.counts.map(c=>c[0])),i=r.counts.findIndex(c=>c[0]===m);return `<tr><td>${esc(r.at)}</td><td>${esc(r.cfg.venue)} ${r.cfg.race}R</td><td>${r.n}</td><td>${r.seed}</td><td>${r.cfg.horses[i].no}番 ${pct(m,r.n)}</td></tr>`}).join('')+'</table>'};$('download').onclick=()=>{let u=URL.createObjectURL(new Blob([JSON.stringify(history,null,2)],{type:'application/json'}));let a=document.createElement('a');a.href=u;a.download='keiba-history.json';a.click();URL.revokeObjectURL(u)};$('clear').onclick=()=>{history=[];localStorage.removeItem('keiba_history');hist()};const labels={recent:"近走",sp:"SP指数",klass:"クラス",distance:"距離",going:"馬場",time:"時計",jockey:"騎手",pace:"脚質",bias:"バイアス",gate:"枠",weight:"馬体重","c:body":"馬体状態","c:paddock":"パドック","c:rest":"休養","c:warmup":"返し馬","c:transport":"輸送"};load(sample());hist();function parseCSV(s){let rows=[],row=[],v='',q=false;for(let i=0;i<s.length;i++){let c=s[i];if(q){if(c==='"'&&s[i+1]==='"'){v+='"';i++}else if(c==='"')q=false;else v+=c}else if(c==='"'&&!v)q=true;else if(c===','){row.push(v);v=''}else if(c==='\n'||c==='\r'){if(c==='\r'&&s[i+1]==='\n')i++;row.push(v);if(row.some(x=>x.trim()))rows.push(row);row=[];v=''}else v+=c}if(q)throw Error('CSVの引用符が不正');row.push(v);if(row.some(x=>x.trim()))rows.push(row);return rows}
+$('run').onclick=()=>{if(worker)return;let r=current(),hs=r.horses.filter(h=>!h.cancelled);if(hs.length<3){$('status').textContent='出走馬3頭以上が必要';return}let cond=$('condition').checked,bias=$('bias').checked,n=+$('trials').value,seed=$('mode').value==='random'?crypto.getRandomValues(new Uint32Array(1))[0]:+$('seed').value>>>0;$('seed').value=seed;let horses=hs.map(h=>{let missing=keys.filter(k=>!valid(h.ratings?.[k])).length;return {...h,score:score(h.ratings,r.adaptive_weights||W,[...(r.adaptive_weights?[]:['weight']),...(!bias?['bias']:[])])+(cond?(score({...h.condition,body:h.condition?.body??h.ratings?.weight},C)-50)*.12:0),noise:(9+missing*.45+(cond?ck.filter(k=>!['paddock','warmup'].includes(k)&&!valid(h.condition?.[k])).length*.25:0))*(r.noise_scale||1)}});let cfg={horses,n,seed,distance:r.distance,pace:$('pace').value,cond,bias,date:r.date,venue:r.venue,race:r.race,source:r.source};let url=URL.createObjectURL(new Blob(['('+engine.toString()+')()'],{type:'text/javascript'}));worker=new Worker(url);URL.revokeObjectURL(url);$('status').textContent='計算中';$('run').disabled=true;worker.onmessage=e=>{if('progress'in e.data){$('progress').value=e.data.progress;return}last={...e.data,cfg,at:new Date().toISOString()};history.push(last);try{localStorage.setItem('keiba_history',JSON.stringify(history.slice(-10)))}catch{};worker.terminate();worker=null;$('run').disabled=false;$('progress').value=1;$('status').textContent=n.toLocaleString()+'回完了';results();hist()};worker.onerror=e=>{worker.terminate();worker=null;$('run').disabled=false;$('status').textContent='計算エラー '+e.message};worker.postMessage(cfg)};$('cancel').onclick=()=>{if(worker){worker.terminate();worker=null;$('run').disabled=false;$('status').textContent='中止'}};
+const pct=(x,n)=>(100*x/n).toFixed(2)+'%';function results(){if(!last)return;p6local(last);let {counts,n,cfg}=last;let rows=cfg.horses.map((h,i)=>({h,c:counts[i]})).sort((a,b)=>b.c[0]-a.c[0]);$('result').innerHTML='<p>'+esc(cfg.venue)+' '+cfg.race+'R / '+n.toLocaleString()+'回 / seed '+last.seed+'</p><table><tr><th>馬番</th><th>馬名</th><th>1着</th><th>2着</th><th>3着</th><th>連対</th><th>3着内</th></tr>'+rows.map(({h,c})=>`<tr><td>${h.no}</td><td>${esc(h.name)}</td>${[c[0],c[1],c[2],c[0]+c[1],c[0]+c[1]+c[2]].map(x=>'<td>'+pct(x,n)+'</td>').join('')}</tr>`).join('')+'</table>';comb()};function comb(){if(!last)return;let entries=Object.entries(last.combos[$('bet').value]).sort((a,b)=>b[1]-a[1]);$('combos').innerHTML='<table><tr><th>組合せ</th><th>試行割合</th></tr>'+entries.slice(0,100).map(([k,v])=>`<tr><td>${k}</td><td>${pct(v,last.n)}</td></tr>`).join('')+'</table><small>上位100件。全成立組合せは履歴JSONに含まれます。</small>'};$('bet').onchange=comb;function hist(){$('history').innerHTML='<table><tr><th>日時</th><th>レース</th><th>試行</th><th>シード</th><th>最多1着</th></tr>'+history.slice().reverse().map(r=>{let m=Math.max(...r.counts.map(c=>c[0])),i=r.counts.findIndex(c=>c[0]===m);return `<tr><td>${esc(r.at)}</td><td>${esc(r.cfg.venue)} ${r.cfg.race}R</td><td>${r.n}</td><td>${r.seed}</td><td>${r.cfg.horses[i].no}番 ${pct(m,r.n)}</td></tr>`}).join('')+'</table>'};$('download').onclick=()=>{let u=URL.createObjectURL(new Blob([JSON.stringify(history,null,2)],{type:'application/json'}));let a=document.createElement('a');a.href=u;a.download='keiba-history.json';a.click();URL.revokeObjectURL(u)};$('clear').onclick=()=>{history=[];localStorage.removeItem('keiba_history');hist()};const labels={recent:"近走",sp:"SP指数",klass:"クラス",distance:"距離",going:"馬場",time:"時計",jockey:"騎手",pace:"脚質",bias:"バイアス",gate:"枠",weight:"馬体重","c:body":"馬体状態","c:paddock":"パドック","c:rest":"休養","c:warmup":"返し馬","c:transport":"輸送"};load(sample());hist();function parseCSV(s){let rows=[],row=[],v='',q=false;for(let i=0;i<s.length;i++){let c=s[i];if(q){if(c==='"'&&s[i+1]==='"'){v+='"';i++}else if(c==='"')q=false;else v+=c}else if(c==='"'&&!v)q=true;else if(c===','){row.push(v);v=''}else if(c==='\n'||c==='\r'){if(c==='\r'&&s[i+1]==='\n')i++;row.push(v);if(row.some(x=>x.trim()))rows.push(row);row=[];v=''}else v+=c}if(q)throw Error('CSVの引用符が不正');row.push(v);if(row.some(x=>x.trim()))rows.push(row);return rows}
 function rate(s){let m=s.match(/^\s*(\d+)-(\d+)-(\d+)-(\d+)\s*$/);if(!m)return null;let [a,b,c,d]=m.slice(1).map(Number),n=a+b+c+d;return n?100*(a+.6*b+.3*c+2.5)/(n+5):null}
 function records(s){let rows=parseCSV(s.replace(/^\uFEFF/,'')),head=rows.shift();if(!head)return [];return rows.map(r=>Object.fromEntries(head.map((k,i)=>[k.trim(),(r[i]||'').trim()])))}
 const key=r=>[r['競走年月日'],r['競馬場'],r['レース番号']].join('|');
@@ -57,7 +57,7 @@ let csvCache=new Map();
 function decodeCSV(b){try{return new TextDecoder('utf-8',{fatal:true}).decode(b)}catch{return new TextDecoder('shift_jis').decode(b)}}
 async function unzipCSV(buffer){const d=new DataView(buffer),bytes=new Uint8Array(buffer);let end=-1;for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65557);i--){if(d.getUint32(i,true)===0x06054b50){end=i;break}}if(end<0)throw Error('ZIP形式が不正です');let count=d.getUint16(end+10,true),pos=d.getUint32(end+16,true),out=[],total=0;for(let i=0;i<count;i++){if(d.getUint32(pos,true)!==0x02014b50)throw Error('ZIP目次が不正');let flags=d.getUint16(pos+8,true),method=d.getUint16(pos+10,true),size=d.getUint32(pos+20,true),plain=d.getUint32(pos+24,true),nl=d.getUint16(pos+28,true),ex=d.getUint16(pos+30,true),co=d.getUint16(pos+32,true),off=d.getUint32(pos+42,true),name=new TextDecoder().decode(bytes.slice(pos+46,pos+46+nl));pos+=46+nl+ex+co;if(!/(horse|race)list\.csv$/i.test(name))continue;if(flags&1)throw Error('暗号化ZIPは非対応');total+=plain;if(total>100000000)throw Error('展開サイズが大きすぎます');if(d.getUint32(off,true)!==0x04034b50)throw Error('ZIPヘッダが不正');let start=off+30+d.getUint16(off+26,true)+d.getUint16(off+28,true);if(start+size>bytes.length)throw Error('ZIPデータが不完全');let raw=bytes.slice(start,start+size),data;if(method===0)data=raw;else if(method===8){try{data=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}catch{throw Error('このブラウザではZIP展開不可。ファイルアプリで解凍しCSVを1つずつ選択してください')}}else throw Error('未対応のZIP圧縮方式');if(data.length!==plain)throw Error('ZIP展開サイズ不一致');out.push({name:name.split('/').pop(),text:decodeCSV(data)})}if(!out.length)throw Error('ZIPにhorselist.csvまたはracelist.csvがありません');return out}
 $('clearCsv').onclick=()=>{if(worker)return;csvCache.clear();load(sample());$('csvStatus').textContent='読み込みデータをクリアしました'};
-$('narCsv').onchange=async e=>{try{if(worker)throw Error('計算を中止してから読み込んでください');let next=new Map(csvCache);for(let f of e.target.files){let b=await f.arrayBuffer();if(/\.json$/i.test(f.name)){let j=JSON.parse(decodeCSV(b));load(Array.isArray(j)?j:j.races);$('csvStatus').textContent='JSON読込成功';return}let entries=/\.zip$/i.test(f.name)||new Uint8Array(b,0,Math.min(2,b.byteLength)).join(',')==='80,75'?await unzipCSV(b):[{name:f.name,text:decodeCSV(b)}];for(let item of entries)next.set(item.name,item)}let files=[...next.values()];let hasHorse=files.some(f=>{let rows=records(f.text);return rows[0]&&'馬名' in rows[0]&&'馬番' in rows[0]});if(!hasHorse){csvCache=next;$('csvStatus').textContent='レース情報を保持しました。次にhorselist.csvを追加してください。';return}let x=convertAll(files);load(x);csvCache=next;$('csvStatus').textContent=files.length+'ファイル保持／'+x.length+'レース／'+x.reduce((s,r)=>s+r.horses.length,0)+'頭分。過去日付CSVがない場合は近走評価なし。終了済みの集計成績は予測から除外。'}catch(err){$('csvStatus').textContent='読込エラー: '+err.message}finally{e.target.value=''}};
+$('narCsv').onchange=async e=>{try{if(worker)throw Error('計算を中止してから読み込んでください');let next=new Map(csvCache);for(let f of e.target.files){let b=await f.arrayBuffer();if(/\.json$/i.test(f.name))throw Error('公式ZIPまたはCSVを選択してください');let entries=/\.zip$/i.test(f.name)||new Uint8Array(b,0,Math.min(2,b.byteLength)).join(',')==='80,75'?await unzipCSV(b):[{name:f.name,text:decodeCSV(b)}];for(let item of entries)next.set(item.name,item)}let files=[...next.values()];let hasHorse=files.some(f=>{let rows=records(f.text);return rows[0]&&'馬名' in rows[0]&&'馬番' in rows[0]});if(!hasHorse){csvCache=next;$('csvStatus').textContent='レース情報を保持しました。次にhorselist.csvを追加してください。';return}let x=convertAll(files);load(x);csvCache=next;$('csvStatus').textContent=files.length+'ファイル保持／'+x.length+'レース／'+x.reduce((s,r)=>s+r.horses.length,0)+'頭分。過去日付CSVがない場合は近走評価なし。終了済みの集計成績は予測から除外。'}catch(err){$('csvStatus').textContent='読込エラー: '+err.message}finally{e.target.value=''}};
 
 let autoLoaded=false; async function autoRefresh(){if(worker||csvCache.size)return;try{const res=await fetch('data/races.json',{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);const x=await res.json();const old=current();if(!autoLoaded||JSON.stringify(x)!==JSON.stringify(races)){load(x);if(old&&x.some(r=>r.date===old.date&&r.venue===old.venue&&r.race===old.race)){$('date').value=old.date;changeDate();$('venue').value=old.venue;changeVenue();$('race').value=old.race;show()}autoLoaded=true}$('csvStatus').textContent='自動取得データ：'+x.length+'レース。更新時刻は取得元欄を確認。'}catch(e){$('csvStatus').textContent='自動取得未接続／既存データ保持：'+e.message}}
 function pairTable(a){return a.length?'<table><tr><th>レース</th><th>組合せ</th><th>馬連</th><th>ワイド</th></tr>'+a.map(x=>'<tr><td>'+esc(x.label||'')+'</td><td>'+esc(x.pair)+'</td><td>'+pct(x.p,1)+'</td><td>'+pct(x.q,1)+'</td></tr>').join('')+'</table>':'該当なし';}
@@ -491,58 +491,7 @@ document.addEventListener(
 
 
 
-<script>
-// KeibaAI condition reference v1 — display only, never write proxy into video observations.
-(function(){
-  'use strict';
-  const valid=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100;
-  function reference(h){
-    const c=h?.condition||{}, r=h?.ratings||{}, inputs=[];
-    if(valid(c.body))inputs.push({label:'馬体状態評価',value:c.body,w:30});
-    else if(valid(r.weight))inputs.push({label:'馬体重評価（代替）',value:r.weight,w:30});
-    if(valid(c.rest))inputs.push({label:'休養評価',value:c.rest,w:20});
-    if(!inputs.length)return null;
-    const score=Math.round(inputs.reduce((s,x)=>s+x.value*x.w,0)/inputs.reduce((s,x)=>s+x.w,0));
-    return {score,inputs};
-  }
-  function render(){
-    const table=document.getElementById('horses');if(!table)return;
-    let race=null;try{if(typeof current==='function')race=current()}catch(_){}
-    if(!race||!Array.isArray(race.horses))return;
-    let legend=document.getElementById('keiba-condition-reference-legend');
-    if(!legend){
-      legend=document.createElement('small');legend.id='keiba-condition-reference-legend';
-      legend.style.cssText='display:block;margin:8px 0;color:#c1cdda;line-height:1.6';
-      legend.textContent='参考体調値（推定）は馬体状態／馬体重評価と休養評価の加重平均。映像評価ではなく、パドック・返し馬の共通参考値です。予想への二重加算を避けるため、入力欄と欠損数は変更していません。';
-      table.insertAdjacentElement('beforebegin',legend);
-    }
-    for(const input of table.querySelectorAll('input[data-k="c:paddock"],input[data-k="c:warmup"]')){
-      const i=Number(input.dataset.i),field=input.dataset.k.slice(2),h=race.horses[i];
-      if(!h)continue;
-      let hint=input.parentElement.querySelector('.keiba-condition-reference');
-      if(!hint){
-        hint=document.createElement('div');hint.className='keiba-condition-reference';
-        hint.style.cssText='font-size:11px;line-height:1.4;margin-top:3px;text-align:left;white-space:normal;max-width:145px;';
-        input.insertAdjacentElement('afterend',hint);
-      }
-      let text,color,title;
-      if(h.cancelled){text='取消';color='#aab9ca';title='取消馬は参考評価の対象外';}
-      else if(valid(h.condition?.[field])||input.value.trim()!==''){
-        text='登録評価';color='#7ee2c4';title='観察元・採点根拠は出走馬の観察情報を確認してください。';
-      }else{
-        const p=reference(h);
-        if(p){text='参考 '+p.score+'（推定）'+(p.inputs.length===1?'・1項目':'');color='#ffd38b';title='映像未取得。'+p.inputs.map(x=>x.label+': '+x.value).join(' / ');}
-        else{text='未取得（根拠不足）';color='#aab9ca';title='体調参考値を算出できるデータがありません。';}
-      }
-      if(hint.textContent!==text)hint.textContent=text;
-      if(hint.style.color!==color)hint.style.color=color;
-      if(hint.title!==title)hint.title=title;
-    }
-  }
-  render();setInterval(render,1500);document.addEventListener('change',()=>setTimeout(render,30));
-})();
 
-</script>
 
 
 
@@ -1110,45 +1059,7 @@ setInterval(render,2000);render();
 
 </script>
 
-<script>
-// KeibaAI official live hub v1
-(function(){
-const channels={"帯広": "channel/UCyjlxPcoYAbpwlr5wjUA_5g", "門別": "channel/UC6tQosgNJOmZUGmtkSvI6zA", "盛岡": "@IwateKeibaITV", "水沢": "@IwateKeibaITV", "浦和": "channel/UCdtB0m4BIjadiqV3C0Vi9SQ", "船橋": "channel/UCfnIcvhLkVVCTd86yemmGnQ", "大井": "channel/UCPSZn8iMXln9o89SpmeJ6wg", "川崎": "channel/UCF7v-dGy_jQ_7bOi7oab2PA", "金沢": "channel/UCMRX5ABMJWPR6aWlyZYeKog", "笠松": "channel/UCmPuLUWCwfAW99ezdCj6ayQ", "名古屋": "channel/UCuAGB0_QDb68etl8v-JcSzA", "園田": "c/sonodahimejiweb", "姫路": "c/sonodahimejiweb", "高知": "user/ryomaderby", "佐賀": "channel/UCzsYglP_Q86IKATJ0cU-XDw"};
-const alias={'帯広ばんえい':'帯広','ばんえい':'帯広'};
-const E=(tag,text)=>{let x=document.createElement(tag);if(text!=null)x.textContent=text;return x};
-const dateJST=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-const normalize=v=>{v=String(v||'').replace('競馬場','').replace('競馬','').trim();return alias[v]||v};
-function link(label,url){let a=E('a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.style.cssText='display:inline-block;padding:10px 12px;border:1px solid #58738c;border-radius:8px;color:inherit;text-decoration:none;margin:3px;background:#253649';return a;}
-let host, state='';
-function draw(){
- let r;try{r=typeof current==='function'?current():null}catch{}
- if(!r)return;
- if(!host){let anchor=document.getElementById('raceMeta')?.closest('section')||document.getElementById('p6meta')?.closest('section');if(!anchor)return;host=E('section');host.id='keiba-official-live';anchor.after(host)}
- let v=normalize(r.venue),d=dateJST(),live=r.official_live||{}, age=Date.now()-Date.parse(live.checked_at||'');
- let active=r.date===d&&!r.completed&&live.status==='LIVE_FOUND'&&age>=0&&age<90*60*1000&&/^[A-Za-z0-9_-]{11}$/.test(live.video_id||'');
- let st=String(r.time||'').replace(':','').padStart(4,'0'), start=/^\d{4}$/.test(st)?Date.parse(r.date+'T'+st.slice(0,2)+':'+st.slice(2)+':00+09:00'):NaN;
- let mins=(start-Date.now())/60000, phase=r.date!==d?'当日以外':r.completed||mins<=0?'発走時刻経過':mins<=8?'返し馬・発走直前の目安':mins<=25?'パドックの目安':'パドック開始前の目安';
- let key=JSON.stringify([r.date,v,r.race,active,live.checked_at,live.video_id,phase,r.horses?.map(h=>[h.no,h.condition?.paddock,h.condition?.warmup,h.observations?.paddock?.source,h.observations?.warmup?.source])]);
- if(key===state)return;state=key;host.replaceChildren(E('h2','パドック・返し馬 ライブ'),E('p',r.date+' '+v+' '+r.race+'R ／ '+phase));
- let box=E('div');
- if(active){box.append(link('YouTube 配信中の映像','https://www.youtube.com/watch?v='+live.video_id));host.append(E('p','YouTube：'+String(live.title||'')+'（配信情報確認 '+new Date(live.checked_at).toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo'})+'）'))}
- if(channels[v])box.append(link('YouTube 公式ライブ','https://www.youtube.com/'+channels[v]+'/live'));
- box.append(link('地方競馬ライブ','https://keiba-lv-st.jp/sp/'),link('楽天競馬','https://keiba.rakuten.co.jp/guide/howto/live_movie'));
- if(['帯広','盛岡','水沢','金沢','笠松','名古屋','園田','姫路','高知','佐賀'].includes(v))box.append(link('オッズパーク','https://www.oddspark.com/keiba/LiveMovie.do'));
- host.append(box);
- let msg=active?'ライブ配信情報あり。対象レース・映像区分は視聴して確認してください。':({NO_API_KEY:'APIキー未設定：公式ライブページへ案内。',API_UNAVAILABLE:'配信情報の自動確認に失敗：公式リンクへ案内。',NO_MATCHING_LIVE:'配信中の該当動画を確認できず：公式リンクへ案内。'}[live.status]||'公式ライブの確認待ち。');
- host.append(E('p',msg));
- const hs=(r.horses||[]).filter(h=>!h.cancelled);
- function observed(h,f){return h.observations?.[f]?.evidence&&h.observations?.[f]?.source&&typeof h.condition?.[f]==='number'&&Number.isFinite(h.condition[f]);}
- host.append(E('p','根拠付き観察値：パドック '+hs.filter(h=>observed(h,'paddock')).length+'/'+hs.length+'頭 ／ 返し馬 '+hs.filter(h=>observed(h,'warmup')).length+'/'+hs.length+'頭'));
- host.append(E('small','視聴リンク・配信検出は採点ではありません。映像の自動解析は未接続。既存の評価や予想には自動加点しません。'));
- let obs=document.getElementById('obsHorse');
- if(obs){let b=E('button','視聴した馬の評価を入力');b.onclick=()=>{obs.closest('section')?.scrollIntoView({behavior:'smooth'});let f=document.getElementById('obsField');if(f)f.value=mins<=8?'warmup':'paddock';obs.focus()};host.append(E('p'),b)}
-}
-setInterval(draw,1500);draw();
-})();
 
-</script>
 
 
 
@@ -1200,260 +1111,7 @@ setInterval(tick,1800);tick();
 
 </script>
 
-<script>
-// KeibaAI video JSON import v1
-(function(){
-'use strict';
-const STORAGE='keiba-video-import-v1', fields=['paddock','warmup'], labels={paddock:'パドック',warmup:'返し馬'};
-const norm=s=>String(s??'').normalize('NFKC').trim();
-const venue=s=>norm(s).replace(/競馬場$|競馬$/g,'').replace(/^ばんえい$|^帯広ばんえい$/,'帯広');
-const key=r=>JSON.stringify([String(r.date),venue(r.venue),Number(r.race)]);
-const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-function start(r){let s=String(r.time??'').replace(':','').padStart(4,'0');return /^([01]\d|2[0-3])[0-5]\d$/.test(s)?Date.parse(r.date+'T'+s.slice(0,2)+':'+s.slice(2)+':00+09:00'):NaN;}
-function eligible(r,now=Date.now()){return !!r&&!r.completed&&Number.isFinite(start(r))&&now<start(r)&&r.date===new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));}
-function validate(x,r,now=Date.now()){
- if(!r||!eligible(r,now))throw Error('本日・発走前のレースを選択してください');
- if(!x||x.schema!=='keiba-video-observations-v1'||key(x)!==key(r))throw Error('JSON形式または日付・競馬場・レース番号が一致しません');
- if(!Array.isArray(x.observations)||!x.observations.length||x.observations.length>48)throw Error('評価件数が不正');
- let seen=new Set(),rows=[];
- for(let o of x.observations){
-  if(!o||!Number.isInteger(o.no)||!fields.includes(o.field))throw Error('馬番または評価区分が不正');
-  let h=r.horses.find(h=>Number(h.no)===o.no&&norm(h.name)===norm(o.name));
-  if(!h||h.cancelled)throw Error(o.no+'番：馬名不一致・取消または対象外');
-  let id=o.no+'/'+o.field;if(seen.has(id))throw Error(id+'：重複評価');seen.add(id);
-  if(typeof o.observed_at!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(o.observed_at))throw Error('撮影日時とタイムゾーンが必要');
-  let t=Date.parse(o.observed_at);
-  if(!Number.isFinite(t)||t>now||t>=start(r)||new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t))!==r.date)throw Error('撮影日時が不正・発走後・別日');
-  if(typeof o.evidence!=='string'||!o.evidence.trim()||o.evidence.length>800)throw Error(id+'：根拠が必要（800字以内）');
-  if(o.score===null)continue;
-  if(typeof o.score!=='number'||!Number.isFinite(o.score)||o.score<0||o.score>100)throw Error(id+'：点数は0〜100またはnull');
-  rows.push({no:o.no,name:h.name,field:o.field,score:o.score,evidence:o.evidence.trim(),observed_at:new Date(t).toISOString()});
- }
- if(!rows.length)throw Error('採点済みの馬がありません');
- return {schema:'keiba-video-observations-v1',date:r.date,venue:r.venue,race:Number(r.race),observations:rows,imported_at:new Date(now).toISOString()};
-}
-let db={sets:{},runs:[]},storageError='';
-try{let x=JSON.parse(localStorage.getItem(STORAGE)||'null');if(x&&x.sets&&typeof x.sets==='object'&&Array.isArray(x.runs))db=x;}catch(e){storageError='端末保存の読み込み不可';}
-function persist(next){localStorage.setItem(STORAGE,JSON.stringify(next));db=next;}
-let enabled=true,host,info,list,toggle,signature='',status;
-const E=(tag,t)=>{let e=document.createElement(tag);if(t!=null)e.textContent=t;return e;};
-function selected(){try{return current()}catch{return null}}
-function busy(){try{return !!worker}catch{return !!document.getElementById('run')?.disabled}}
-function packageFor(r){let x=db.sets[key(r)];if(!x)return null;try{return validate(x,r)}catch{return null}}
-function horses(r){
- let pack=packageFor(r);if(!enabled||!pack||!document.getElementById('condition')?.checked)return r.horses;
- return r.horses.map(h=>{
-  const rows=pack.observations.filter(x=>x.no===Number(h.no)&&norm(x.name)===norm(h.name));
-  if(h.cancelled||!rows.length)return h;
-  let c={...h.condition},prov={...h.feature_provenance},obs={...h.observations},applied=[];
-  for(let row of rows){
-   // Restrict provisional input to a moderate deviation from neutral; no invented observations.
-   let v=50+(row.score-50)*.5;
-   c[row.field]=v;prov[row.field]='映像観察JSON（暫定・50%縮小）';
-   obs[row.field]={source:'映像観察JSON',evidence:row.evidence,observed_at:row.observed_at};
-   applied.push({...row,applied_score:v});
-  }
-  return {...h,condition:c,feature_provenance:prov,observations:obs,keibaVideo:applied};
- });
-}
-function record(l){
- try{
-  let cfg=l.cfg, r=selected(), pack=db.sets[key(cfg)];
-  if(!pack||!r||key(r)!==key(cfg)||!eligible(r)||!l.n||!Array.isArray(l.counts)||!Array.isArray(cfg.horses))return;
-  let at=Date.parse(l.at);if(!Number.isFinite(at)||at>=start(r)||at<Date.parse(pack.imported_at))return;
-  let applied=cfg.horses.flatMap(h=>h.keibaVideo||[]), racekey=key(cfg);
-  let rec={date:cfg.date,venue:cfg.venue,race:Number(cfg.race),racekey,at:l.at,seed:cfg.seed,n:l.n,pace:cfg.pace,condition:cfg.cond,bias:cfg.bias,kind:applied.length?'video':'baseline',observations:applied,probabilities:cfg.horses.map((h,i)=>({no:h.no,name:h.name,win:l.counts[i][0]/l.n,top3:l.counts[i].slice(0,3).reduce((a,b)=>a+b,0)/l.n}))};
-  if(db.runs.some(x=>x.racekey===racekey&&x.at===rec.at&&x.seed===rec.seed&&x.kind===rec.kind))return;
-  persist({...db,runs:[...db.runs,rec].slice(-100)});signature='';
- }catch(e){storageError='試行記録の保存失敗';}
-}
-function reconcile(){
- let changed=false, rs;
- try{rs=races}catch{return}
- let runs=db.runs.map(rec=>{
-  if(rec.actual)return rec;
-  let r=rs.find(x=>key(x)===rec.racekey&&x.completed);if(!r)return rec;
-  let active=r.horses.filter(h=>!h.cancelled);
-  if(active.length!==rec.probabilities.length||active.some(h=>!rec.probabilities.some(p=>Number(h.no)===Number(p.no)&&norm(h.name)===norm(p.name))))return rec;
-  let ranks=active.map(h=>Number(h.actual));if(ranks.some(n=>!Number.isInteger(n)||n<1)||new Set(ranks).size!==ranks.length)return rec;
-  let winner=active.find(h=>Number(h.actual)===1);if(!winner)return rec;
-  let p=rec.probabilities.find(p=>Number(p.no)===Number(winner.no));let best=[...rec.probabilities].sort((a,b)=>b.win-a.win)[0];changed=true;
-  return {...rec,actual:{winner:Number(winner.no),hit:Number(best.no)===Number(winner.no),brier:rec.probabilities.reduce((s,p)=>s+(p.win-(Number(p.no)===Number(winner.no)?1:0))**2,0)/active.length,logloss:-Math.log(Math.max(p.win,1e-9))}};
- });
- if(changed)try{persist({...db,runs});signature=''}catch(e){storageError='結果照合の保存失敗'}
-}
-function draw(){
- let r=selected();if(!r)return;
- if(!host){
-  let anchor=document.getElementById('keiba-official-live')||document.getElementById('raceMeta')?.closest('section');if(!anchor)return;
-  host=E('section');host.id='keiba-video-import';anchor.after(host);
-  let file=E('input');file.type='file';file.accept='.json,application/json';
-  status=E('p');status.setAttribute('role','status');
-  file.onchange=async()=>{try{
-    let f=file.files[0];if(!f)return;if(busy())throw Error('計算終了後に読み込んでください');if(f.size>150000)throw Error('JSONは150KBまで');
-    let original=selected(),text=await f.text();if(!original||key(original)!==key(selected()))throw Error('選択レースが変わりました');
-    let pack=validate(JSON.parse(text),selected());
-    let sets={...db.sets,[key(original)]:pack};
-    let items=Object.entries(sets).sort((a,b)=>Date.parse(b[1].imported_at)-Date.parse(a[1].imported_at)).slice(0,100);
-    persist({...db,sets:Object.fromEntries(items)});enabled=true;toggle.checked=true;status.textContent='読込完了：'+pack.observations.length+'項目。実行・再実行で反映。';signature='';draw();
-   }catch(e){status.textContent='読込中止：'+e.message;}finally{file.value=''}};
-  toggle=E('input');toggle.type='checkbox';toggle.checked=enabled;toggle.onchange=()=>{enabled=toggle.checked;signature='';draw()};
-  let lab=E('label');lab.append(toggle,document.createTextNode(' 映像評価を手動試行に使用'));
-  let remove=E('button','選択レースの評価を削除');remove.type='button';remove.onclick=()=>{if(busy())return;let rr=selected();if(!rr||!confirm('選択中の映像評価を削除しますか？'))return;try{let sets={...db.sets};delete sets[key(rr)];persist({...db,sets});status.textContent='評価削除済み（試行記録は保持）';signature='';draw()}catch(e){status.textContent='削除失敗'}};
-  const exportBtn=E('button','評価・検証記録JSONを書き出す');exportBtn.type='button';exportBtn.onclick=()=>{reconcile();let u=URL.createObjectURL(new Blob([JSON.stringify({schema:'keiba-video-local-archive-v1',...db},null,2)],{type:'application/json'})),a=E('a');a.href=u;a.download='keiba-video-archive-'+today()+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)};
-  info=E('p');list=E('div');host.append(E('h2','映像評価JSON 一括反映'),E('p','ChatGPT等で観察した評価JSONを選択。日付・競馬場・レース・馬番・馬名・撮影日時を照合。'),file,status,lab,E('p'),remove,exportBtn,info,list,E('small','暫定評価は50を基準に50%縮小して当日補正へ入力。既存の公式観察・能力値・自動予想には書き込まない。評価あり・なしの比較は同じ固定シード、試行数、展開、当日補正設定で各1回。記録はこの端末に最大100試行。'));
- }
- let p=db.sets[key(r)],active=packageFor(r),sig=JSON.stringify([key(r),p,!!active,enabled,storageError,db.runs.length,db.runs.filter(x=>x.actual).length]);if(sig===signature)return;signature=sig;
- info.textContent=r.date+' '+r.venue+' '+r.race+'R ／ '+(active?'発走前・'+active.observations.length+'項目'+(enabled?'（補正ON）':'（補正OFF）'):p?'保存済み・現在は適用不可':'評価未読込')+' ／ 試行保存 '+db.runs.length+'件・結果照合 '+db.runs.filter(x=>x.actual).length+'件 '+storageError;
- list.replaceChildren();if(!p)return;
- let table=E('table'),head=E('tr');for(let x of ['馬','区分','原点→補正入力','根拠'])head.append(E('th',x));table.append(head);
- for(let x of p.observations){let tr=E('tr');for(let v of [x.no+' '+x.name,labels[x.field],x.score+' → '+(50+(x.score-50)*.5).toFixed(1),x.evidence])tr.append(E('td',String(v)));table.append(tr)}list.className='scroll';list.append(table);
- let run=db.runs.filter(x=>x.racekey===key(r));let pair=run.find(a=>a.kind==='video'&&run.some(b=>b.kind==='baseline'&&a.seed===b.seed&&a.n===b.n&&a.pace===b.pace&&a.condition===b.condition&&a.bias===b.bias));if(pair)list.append(E('p','同一設定の評価あり・なし試行を保存済み。JSON書き出しで比較できます。'));
-}
-function acceptVideo(r,row){
- if(busy())throw Error('シミュレーション終了後に反映してください');
- if(!r||key(r)!==key(current()))throw Error('対象レースが変更されています');
- let old=db.sets[key(r)],rows=(old?.observations||[]).filter(x=>r.horses.some(h=>!h.cancelled&&Number(h.no)===x.no&&norm(h.name)===norm(x.name)));
- if(rows.some(x=>x.no===row.no&&x.field===row.field)&&!confirm('同じ馬・区分の保存済み評価を更新しますか？'))throw Error('更新中止');
- rows=rows.filter(x=>!(x.no===row.no&&x.field===row.field));
- rows.push({no:row.no,name:row.name,field:row.field,score:row.score,evidence:row.evidence,observed_at:row.observed_at});
- let pack=validate({schema:'keiba-video-observations-v1',date:r.date,venue:r.venue,race:Number(r.race),observations:rows},r);
- let sets={...db.sets,[key(r)]:pack};
- let items=Object.entries(sets).sort((a,b)=>Date.parse(b[1].imported_at)-Date.parse(a[1].imported_at)).slice(0,100);
- persist({...db,sets:Object.fromEntries(items)});enabled=true;if(toggle)toggle.checked=true;
- signature='';draw();
-}
-function acceptVideoBatch(r,newRows){
- if(busy())throw Error('シミュレーション終了後に反映してください');
- if(!r||key(r)!==key(current())||!Array.isArray(newRows)||!newRows.length)throw Error('対象レースまたは評価形式が不正です');
- let old=db.sets[key(r)],rows=(old?.observations||[]).filter(x=>r.horses.some(h=>!h.cancelled&&Number(h.no)===x.no&&norm(h.name)===norm(x.name)));
- let ids=new Set();
- for(let row of newRows){let id=row.no+'/'+row.field;if(ids.has(id))throw Error('重複評価');ids.add(id);}
- if(rows.some(x=>ids.has(x.no+'/'+x.field))&&!confirm('同じ馬・区分の保存済み評価を一括更新しますか？'))throw Error('更新中止');
- rows=rows.filter(x=>!ids.has(x.no+'/'+x.field));
- let pack=validate({schema:'keiba-video-observations-v1',date:r.date,venue:r.venue,race:Number(r.race),observations:[...rows,...newRows]},r);
- let sets={...db.sets,[key(r)]:pack};
- let items=Object.entries(sets).sort((a,b)=>Date.parse(b[1].imported_at)-Date.parse(a[1].imported_at)).slice(0,100);
- persist({...db,sets:Object.fromEntries(items)});enabled=true;if(toggle)toggle.checked=true;signature='';draw();
-}
-window.KeibaVideoImport={horses,record,acceptVideo,acceptVideoBatch};
-if(typeof module==='object'&&module.exports)module.exports={validate,eligible,key,start};
-else {setInterval(()=>{reconcile();draw()},1500);draw();}
-window.KeibaVideoBuildConfig=function(r,hs,seed,n,cond,bias){let horses=hs.map(h=>{let missing=keys.filter(k=>!valid(h.ratings?.[k])).length;return {...h,score:score(h.ratings,r.adaptive_weights||W,[...(r.adaptive_weights?[]:['weight']),...(!bias?['bias']:[])])+(cond?(score({...h.condition,body:h.condition?.body??h.ratings?.weight},C)-50)*.12:0),noise:(9+missing*.45+(cond?ck.filter(k=>!valid(h.condition?.[k])).length*.25:0))*(r.noise_scale||1)}});let cfg={horses,n,seed,distance:r.distance,pace:$('pace').value,cond,bias,date:r.date,venue:r.venue,race:r.race,source:r.source};return cfg;};
-// KeibaAI video comparison and visible inputs v1
-const COMPARE_N=50000;
-let compareHost, compareOut, compareStatus, compareButton, compareToggle, compareBusy=false, compareWorker=null, compareAttempt='', compareTimer=0, compareLastRender='', compareAuto=true;
-function comparisonKey(r,base,adj){
- // Match the actual model input, not just race ID. No result fields or odds are needed.
- const project=c=>({pace:c.pace,cond:c.cond,bias:c.bias,distance:c.distance,seed:c.seed,n:c.n,horses:c.horses.map(h=>({no:h.no,name:h.name,score:h.score,noise:h.noise,style:h.style,ratings:h.ratings,condition:h.condition,video:h.keibaVideo||[]}))});
- return JSON.stringify([key(r),project(base),project(adj)]);
-}
-function displayVideoCells(r){
- let p=db.sets[key(r)], active=!!packageFor(r)&&enabled&&!!document.getElementById('condition')?.checked;
- let table=document.getElementById('horses');if(!table)return;
- for(let el of table.querySelectorAll('input[data-k="c:paddock"],input[data-k="c:warmup"]')){
-  let field=el.dataset.k.slice(2),h=r.horses[Number(el.dataset.i)],row=p?.observations?.find(x=>h&&!h.cancelled&&Number(h.no)===x.no&&norm(h.name)===norm(x.name)&&x.field===field);
-  let badge=el.parentElement.querySelector('.keiba-video-cell');
-  if(!row){
-   if(el.dataset.videoOriginal!==undefined){el.value=el.dataset.videoOriginal;el.readOnly=el.dataset.videoReadonly==='true';delete el.dataset.videoOriginal;delete el.dataset.videoReadonly;}
-   if(badge)badge.remove();continue;
-  }
-  if(!badge){badge=E('small');badge.className='keiba-video-cell';badge.style.cssText='display:block;color:#7ee2c4;white-space:nowrap;margin-top:4px';el.after(badge)}
-  let adjusted=50+(row.score-50)*.5;
-  badge.textContent='映像 '+row.score+' → '+adjusted.toFixed(1)+(active?'（適用）':'（参考）');
-  badge.title=row.evidence;
-  if(active){if(el.dataset.videoOriginal===undefined){el.dataset.videoOriginal=el.value;el.dataset.videoReadonly=String(el.readOnly)}el.value=String(adjusted);el.readOnly=true;}
-  else if(el.dataset.videoOriginal!==undefined){el.value=el.dataset.videoOriginal;el.readOnly=el.dataset.videoReadonly==='true';delete el.dataset.videoOriginal;delete el.dataset.videoReadonly;}
- }
-}
-function compareConfig(r){
- if(!r||!eligible(r)||!packageFor(r)||!enabled||!document.getElementById('condition')?.checked)return null;
- const active=r.horses.filter(h=>!h.cancelled), adjusted=horses(r).filter(h=>!h.cancelled);
- if(active.length<3||!adjusted.some(h=>h.keibaVideo?.length))return null;
- const seed=728159, bias=!!document.getElementById('bias')?.checked;
- const base=window.KeibaVideoBuildConfig(r,active,seed,COMPARE_N,true,bias), adj=window.KeibaVideoBuildConfig(r,adjusted,seed,COMPARE_N,true,bias);
- return {base,adj,k:comparisonKey(r,base,adj)};
-}
-function singleCompare(cfg){
- return new Promise((resolve,reject)=>{
-  let url=URL.createObjectURL(new Blob(['('+engine.toString()+')()'],{type:'text/javascript'}));
-  let w=new Worker(url);URL.revokeObjectURL(url);compareWorker=w;
-  let timer=setTimeout(()=>finish(Error('計算時間超過')),90000);
-  function finish(err,res){clearTimeout(timer);w.terminate();if(compareWorker===w)compareWorker=null;err?reject(err):resolve(res);}
-  w.onerror=e=>finish(Error(e.message||'計算エラー'));
-  w.onmessage=e=>{if('progress' in e.data)return;let d=e.data;if(!Array.isArray(d.counts)||d.counts.length!==cfg.horses.length||d.n!==cfg.n)return finish(Error('試行結果の形式不一致'));finish(null,d)};
-  w.postMessage(cfg);
- });
-}
-function probs(cfg,res){
- return cfg.horses.map((h,i)=>({no:Number(h.no),name:h.name,win:res.counts[i][0]/res.n,top3:res.counts[i].slice(0,3).reduce((a,b)=>a+b,0)/res.n}));
-}
-async function compareNow(force=false){
- let r=selected(), c;try{c=compareConfig(r)}catch(e){compareStatus.textContent='比較設定を取得できません';return}
- if(!c||compareBusy||busy())return;
- if(!force&&(compareAttempt===c.k||db.videoPairs?.some(p=>p.input===c.k)))return;
- compareAttempt=c.k;compareBusy=true;compareButton.disabled=true;
- try{
-  compareStatus.textContent='映像なしを計算中（5万回）';let a=await singleCompare(c.base);
-  if(!eligible(r)||compareConfig(selected())?.k!==c.k)throw Error('発走時刻または入力条件変更');
-  compareStatus.textContent='映像ありを計算中（5万回）';let b=await singleCompare(c.adj);
-  if(!eligible(r)||compareConfig(selected())?.k!==c.k)throw Error('発走時刻または入力条件変更');
-  let wideA=a.combos?.['ワイド']||{},wideB=b.combos?.['ワイド']||{};
-  let wide=Object.entries(wideB).sort((x,y)=>y[1]-x[1]).slice(0,3).map(([pair,count])=>({pair,baseline:(wideA[pair]||0)/a.n,video:count/b.n}));
-  let pair={racekey:key(r),date:r.date,venue:r.venue,race:Number(r.race),at:new Date().toISOString(),input:c.k,n:COMPARE_N,seed:c.base.seed,baseline:probs(c.base,a),video:probs(c.adj,b),wide};
-  let pairs=[...(db.videoPairs||[]).filter(p=>p.racekey!==pair.racekey),pair].slice(-100);
-  persist({...db,videoPairs:pairs});compareStatus.textContent='比較完了・発走前保存済み';compareLastRender='';
- }catch(e){compareStatus.textContent='比較未保存：'+e.message}
- finally{compareBusy=false;compareButton.disabled=false;compareDraw();}
-}
-function pairMetrics(p,r){
- if(!r||!r.completed||!Array.isArray(r.horses))return null;
- let h=r.horses.filter(x=>!x.cancelled), ranks=h.map(x=>Number(x.actual));
- if(h.length!==p.baseline.length||h.length!==p.video.length||ranks.some(x=>!Number.isInteger(x)||x<1)||new Set(ranks).size!==ranks.length)return null;
- if(h.some(x=>!p.baseline.some(y=>Number(x.no)===y.no&&norm(x.name)===norm(y.name))||!p.video.some(y=>Number(x.no)===y.no&&norm(x.name)===norm(y.name))))return null;
- let winner=h.find(x=>Number(x.actual)===1);if(!winner)return null;
- function metric(rows){let n=Number(winner.no),wp=rows.find(x=>x.no===n)?.win;if(!Number.isFinite(wp))return null;return {hit:[...rows].sort((a,b)=>b.win-a.win)[0].no===n,brier:rows.reduce((s,x)=>s+(x.win-(x.no===n?1:0))**2,0)/rows.length,loss:-Math.log(Math.max(1e-9,wp))}}
- let baseline=metric(p.baseline),video=metric(p.video);return baseline&&video?{winner:Number(winner.no),baseline,video}:null;
-}
-function compareReconcile(){
- let changed=false,ps=(db.videoPairs||[]).map(p=>{if(p.actual)return p;let rr=races.find(x=>key(x)===p.racekey),actual=pairMetrics(p,rr);if(!actual)return p;changed=true;return {...p,actual}});
- if(changed)try{persist({...db,videoPairs:ps});compareLastRender=''}catch{}
-}
-function compareDraw(){
- let r=selected();if(!r||!host)return;displayVideoCells(r);
- if(!compareHost){
-  compareHost=E('section');compareHost.id='keiba-video-compare';host.after(compareHost);
-  compareStatus=E('p','映像評価の読み込み待ち');compareStatus.setAttribute('role','status');compareOut=E('div');compareOut.className='scroll';
-  compareButton=E('button','補正前後を比較');compareButton.type='button';compareButton.onclick=()=>compareNow(true);
-  compareToggle=E('input');compareToggle.type='checkbox';compareToggle.checked=compareAuto;compareToggle.onchange=()=>{compareAuto=compareToggle.checked;if(!compareAuto)clearTimeout(compareTimer);compareAttempt='';};
-  let lab=E('label');lab.append(compareToggle,document.createTextNode(' 映像評価を取り込んだら自動比較'));
-  compareHost.append(E('h2','映像反映・自動参考予想'),E('small','端末内の参考予想。既存のサーバー自動予想・信頼度とは別。両条件を同一モデル・同一固定乱数で各5万回試行。'),lab,compareButton,compareStatus,compareOut);
- }
- compareReconcile();let ps=db.videoPairs||[],p=ps.find(p=>p.racekey===key(r)),done=ps.filter(p=>p.actual),c=null;
- try{c=compareConfig(r)}catch{}
- compareButton.disabled=compareBusy||!c||busy();
- let sig=JSON.stringify([key(r),p?.at,p?.actual,c?.k===p?.input,!!c,done.map(p=>p.actual)]);
- if(sig!==compareLastRender){compareLastRender=sig;compareOut.replaceChildren();
-  if(p){compareOut.append(E('p',p.venue+' '+p.race+'R ／ '+(c&&c.k===p.input?'現在の入力と一致':'保存済みの比較（当時の入力）')+' ／ 各'+p.n.toLocaleString()+'回'));
-   let table=E('table'),tr=E('tr');for(let name of ['馬番・馬名','映像なし1着','映像あり1着','差(pt)','映像あり3着内'])tr.append(E('th',name));table.append(tr);
-   for(let b of [...p.video].sort((a,b)=>b.win-a.win)){let a=p.baseline.find(a=>a.no===b.no),row=E('tr'),diff=(b.win-a.win)*100;for(let v of [b.no+' '+b.name,(100*a.win).toFixed(2)+'%',(100*b.win).toFixed(2)+'%',(diff>=0?'+':'')+diff.toFixed(2),(100*b.top3).toFixed(2)+'%'])row.append(E('td',v));table.append(row)}compareOut.append(table);
-   if(p.wide?.length){let wt=E('table'),head=E('tr');for(let x of ['ワイド組合せ','映像なし','映像あり'])head.append(E('th',x));wt.append(head);
-    for(let w of p.wide){let row=E('tr');for(let x of [w.pair,(100*w.baseline).toFixed(2)+'%',(100*w.video).toFixed(2)+'%'])row.append(E('td',x));wt.append(row)}compareOut.append(E('h3','ワイド上位3組（試行割合）'),wt)}
-   if(p.actual)compareOut.append(E('p','結果照合：勝ち馬 '+p.actual.winner+'番 ／ 映像なし '+(p.actual.baseline.hit?'的中':'不的中')+' ／ 映像あり '+(p.actual.video.hit?'的中':'不的中')));
-  }else compareOut.append(E('p',c?'発走前の比較を実行できます':'有効な発走前の映像評価がありません'));
-  if(done.length){let n=done.length,rate=k=>(100*done.filter(p=>p.actual[k].hit).length/n).toFixed(1)+'%',avg=k=>(done.reduce((a,p)=>a+p.actual[k].loss,0)/n).toFixed(3);compareOut.append(E('p','累計照合 '+n+'R ／ 本命的中率 '+rate('baseline')+' → '+rate('video')+' ／ 平均対数損失 '+avg('baseline')+' → '+avg('video')+'（小さいほど良い）'))}
-  else compareOut.append(E('p','累計結果照合 0R（結果データ待ち）'));
- }
- if(compareAuto&&c&&!compareBusy&&!busy()&&compareAttempt!==c.k&&!ps.some(p=>p.input===c.k)){
-  clearTimeout(compareTimer);compareTimer=setTimeout(()=>{if(compareAuto)compareNow()},200);
- }
-}
-setInterval(()=>{try{compareDraw()}catch(e){}},1500);
 
-
-})();
-
-</script>
 
 
 
@@ -1744,6 +1402,42 @@ function render(){
 }
 async function tick(){if(!busy&&Date.now()-stamp>=30000){busy=true;stamp=Date.now();try{const r=await fetch('data/stats.json?favorite='+stamp,{cache:'no-store'});if(r.ok)data=(await r.json()).market_audit}catch{}finally{busy=false}}render()}
 setInterval(tick,2000);tick();
+})();
+
+</script>
+
+<style>#obsPanel[hidden],#download[hidden],#file[hidden],section[hidden],#horses [hidden]{display:none!important}</style>
+<script>
+// KeibaAI official-only validation progress v1
+(function(){
+const el=(t,s)=>{let n=document.createElement(t);if(s!=null)n.textContent=s;return n};
+const hiddenTitles=/^(パドック・返し馬|パドック映像|映像評価JSON|映像評価・|映像解析|動画直接|動画を直接|動画解析|当日コンディション追加情報)/;
+function cleanup(){
+ for(const s of document.querySelectorAll('section')){let h=s.querySelector('h2,h3');if(h&&hiddenTitles.test(h.textContent.trim()))s.hidden=true}
+ for(const id of ['obsPanel','keiba-official-live','file','download']){let e=document.getElementById(id);if(e)e.hidden=true}
+ let file=document.getElementById('narCsv');if(file){file.accept='.zip,.csv,application/zip,text/csv';}
+ for(const r of document.querySelectorAll('#horses tr')){
+  let cells=[...r.cells];
+  for(const c of cells){let i=c.querySelector('[data-k="c:paddock"],[data-k="c:warmup"]');if(i){i.disabled=true;c.hidden=true}
+   if(c.tagName==='TH'&&/^(パドック|返し馬)$/.test(c.textContent.trim()))c.hidden=true;
+  }
+ }
+}
+async function refresh(){
+ const anchor=document.getElementById('p6stats');if(!anchor)return;
+ let box=document.getElementById('keiba-validation-fast');if(!box){box=el('div');box.id='keiba-validation-fast';anchor.after(box)}
+ try{
+  const res=await fetch('data/stats.json',{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);const s=await res.json(),r=s.replay;
+  if(r?.version!=='official-replay-v1'){box.replaceChildren(el('p','高速検証：次の自動更新待ち'));return}
+  box.replaceChildren(el('h3','過去レース検証（参考）'),el('p','累計 '+r.n+'R ／ 今回 +'+r.added+'R ／ 残り候補 '+r.remaining+'R ／ '+r.days+'日分'),el('p','実際の発走前保存 '+(s.forecast_count??0)+'R ／ 結果照合 '+(s.settled??0)+'R（別集計）'));
+  let table=el('table'),head=el('tr');for(let x of ['券種','的中 / 検証','的中率','平均推定'])head.append(el('th',x));table.append(head);
+  const pct=x=>x==null?'—':(x*100).toFixed(1)+'%';
+  for(const [k,label] of Object.entries({win:'単勝',pair:'馬連',wide:'ワイド',wide70:'ワイド70%以上'})){let a=r.tickets[k],tr=el('tr');for(let x of [label,a.hits+'/'+a.n,pct(a.rate),pct(a.mean_probability)])tr.append(el('td',x));table.append(tr)}
+  let wrap=el('div');wrap.className='scroll';wrap.append(table);box.append(wrap,el('small',r.note+' 予測不足・処理待ち '+r.history_missing_or_deferred+'件。'));
+ }catch(e){box.replaceChildren(el('p','高速検証：データ取得待ち'))}
+}
+let scheduled=false;new MutationObserver(()=>{if(!scheduled){scheduled=true;requestAnimationFrame(()=>{scheduled=false;cleanup()})}}).observe(document.body,{childList:true,subtree:true});
+cleanup();refresh();setInterval(refresh,60000);document.getElementById('reload')?.addEventListener('click',()=>setTimeout(refresh,1500));
 })();
 
 </script>

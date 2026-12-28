@@ -41,6 +41,7 @@ jobs:
       - run: pip install numpy==2.2.6
 
       - name: Prepare video AI observations
+        if: ${{ false }}
         run: python -u video_bridge.py
 
       # KeibaAI V3 durable archive v1
@@ -62,12 +63,14 @@ jobs:
         run: python -u daily_report.py --send
       # KeibaAI official live metadata v1
       - name: Find official live broadcast links
+        if: ${{ false }}
         continue-on-error: true
         env:
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
         run: python -u official_live_sources.py
       # KeibaAI local vision shadow v1
       - name: Local paddock and warmup observation scoring
+        if: ${{ false }}
         continue-on-error: true
         timeout-minutes: 7
         env:
