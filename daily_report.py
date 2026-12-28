@@ -150,6 +150,7 @@ def main():
     state=json.loads(state_path.read_text(encoding="utf-8"))
     races=json.loads(Path(a.races).read_text(encoding="utf-8"))
     report=collect(state,races,day)
+    report['place_evaluation'] = _keiba_place_data(state_path, day)
     # KeibaAI performance evidence v1
     try:
         _p=state_path.parent/"performance-personality-v1.json"
@@ -223,6 +224,12 @@ def format_report(*args, **kwargs):
         if x.get('keiba_v3'):text += '\n' + report(x)
     except Exception:pass
     return text
+
+# KeibaAI place daily v1
+from keiba_place_report import load as _keiba_place_data, insert as _keiba_place_insert
+_keiba_place_old_format = format_report
+def format_report(r):
+    return _keiba_place_insert(_keiba_place_old_format(r), r)
 
 if __name__=="__main__":
     main()
