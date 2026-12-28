@@ -54,7 +54,7 @@ def build(current,history,now):
         m=meta[k]; date=datetime.strptime(d,'%Y%m%d').date().isoformat(); t=m.get('発走時刻','').replace(':','').zfill(4)
         try: start=datetime.fromisoformat(date+'T'+t[:2]+':'+t[2:]).replace(tzinfo=TZ)
         except ValueError: start=None
-        completed=bool(h.get('着順') or h.get('タイム')) and not re.search('取消|除外',h.get('着順',''))
+        completed=any(str(h.get(c) or '').strip() and not re.fullmatch(r'0+(?:[.]0+)?', str(h.get(c) or '').strip()) for c in ('着順','タイム')) and not re.search('取消|除外',h.get('着順',''))
         g=groups.setdefault(k,dict(date=date,venue=v,race=r,name=m.get('レース名'),distance=m.get('距離'),going=m.get('馬場'),time=m.get('発走時刻'),source='NAR公式ZIP・自動取得／暫定モデル',updated_at=now.isoformat(),horses=[],completed=bool(start is None or start<=now)))
         g['completed'] |= completed
         past=[x for x in hist[identity(h)] if x[0]<d]; recent=past[:5]; ratings={}; condition={}

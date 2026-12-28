@@ -150,6 +150,7 @@ def main():
     state=json.loads(state_path.read_text(encoding="utf-8"))
     races=json.loads(Path(a.races).read_text(encoding="utf-8"))
     report=collect(state,races,day)
+    report['market_audit'] = _keiba_market_data(state_path, day)
     report['place_evaluation'] = _keiba_place_data(state_path, day)
     # KeibaAI performance evidence v1
     try:
@@ -230,6 +231,12 @@ from keiba_place_report import load as _keiba_place_data, insert as _keiba_place
 _keiba_place_old_format = format_report
 def format_report(r):
     return _keiba_place_insert(_keiba_place_old_format(r), r)
+
+# KeibaAI favorite audit daily v1
+from keiba_market_report import load as _keiba_market_data, insert as _keiba_market_insert
+_keiba_market_old_format = format_report
+def format_report(r):
+    return _keiba_market_insert(_keiba_market_old_format(r), r)
 
 if __name__=="__main__":
     main()

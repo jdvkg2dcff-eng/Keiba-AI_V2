@@ -1703,4 +1703,48 @@ setInterval(tick,2000);tick();
 })();
 
 </script>
+<script>
+// KeibaAI favorite diagnostics v2
+(function(){
+'use strict';
+const E=(tag,t)=>{let e=document.createElement(tag);if(t!=null)e.textContent=t;return e};
+const name={current:'現行',class:'格・着差等補正',class_noise:'格補正＋乱数調整',selected:'検証選択',market:'人気順（比較専用）',current_matched:'現行（人気取得分）'};
+const status={WAIT:'検証蓄積中',ADOPT:'検証採用',BASELINE:'現行継続',KEEP:'継続'};
+const kinds={win:'単勝',place:'複勝',pair:'馬連',wide:'ワイド'};
+const fs={class:'クラス',margin:'着差',speed:'時計',opponent:'相手',transfer:'転入',direct:'直接対戦',field:'今回の相手比較',career:'通算成績',best_time:'出馬表最高時計',jra_history:'中央履歴候補'};
+const rate=(x)=>x?.n?x.hit+'/'+x.n+' ('+(100*x.hit/x.n).toFixed(1)+'%)':'未照合';
+function table(head,rows){const wrap=E('div');wrap.style.overflowX='auto';const t=E('table');for(const [i,row] of [head,...rows].entries()){const tr=E('tr');row.forEach(x=>tr.append(E(i?'td':'th',x)));t.append(tr)}wrap.append(t);return wrap}
+let host,data,stamp=0,signature='',busy=false;
+function render(){
+ if(!host){let a=document.getElementById('keiba-accuracy-first')||document.getElementById('keiba-model-comparison')||document.querySelector('section');if(!a)return;host=E('section');host.id='keiba-market-audit';a.before(host)}
+ let r;try{r=typeof current==='function'?current():null}catch{}
+ const x=r?.market_audit,ev=r?.class_evidence;const sig=JSON.stringify([r?.date,r?.venue,r?.race,x,ev,data]);if(sig===signature)return;signature=sig;
+ host.replaceChildren(E('h2','クラス・相手関係の実データ査定'),E('small','NAR公式出馬表と過去の確定着順を照合。人気順は能力査定に不使用。'));
+ if(ev){const c=ev.class_now;host.append(E('h3',r.venue+' '+r.race+'R｜'+c.label),E('p','公式表記：'+c.title+' ／ '+(c.condition||'条件欄なし')+' ／ '+c.race_kind),E('p','1着賞金：'+(c.prize?c.prize.toLocaleString('ja-JP')+'円':'原資料なし')+'｜照合対象の過去レース '+ev.prior_race_count.toLocaleString('ja-JP')+'R'));
+ const hs=Object.entries(ev.horses);host.append(table(['馬番','前走の格','前走着順','今回との関係','対戦根拠','補正点'],hs.map(([no,f])=>{let p=f.prior[0];return [no+' '+(r.horses.find(h=>String(h.no)===no)?.name||''),p?p.venue+' '+p.class_label:f.history_status,p?p.rank+'/'+p.starters:'—',p?p.relation:'比較対象なし',p?p.opponent_n+'/'+p.opponent_total+'頭・今回直接'+f.prior.reduce((n,z)=>n+z.head_to_head.length,0)+'件':f.career?'通算'+f.career.starts+'走':'収録なし',(f.adjust>0?'+':'')+f.adjust]})));
+ const d=E('details');d.append(E('summary','全馬の近5走・直接対戦・評価根拠'));
+ for(const [no,f] of hs){const h=E('details');h.append(E('summary',no+' '+(r.horses.find(h=>String(h.no)===no)?.name||'')+'｜'+f.history_status),E('p','今回の相手：同場実績照合 '+f.current_opponents_known+'/'+f.current_opponents_total+'頭'+(f.current_opponents_rating!=null?'｜相手平均指数 '+f.current_opponents_rating:'')),E('p','再査定（0〜100）：格 '+(f.class_rating??'比較資料なし')+' ／ SP '+(f.speed_rating??'時計基準なし')+' ／ 時計 '+(f.time_rating??'時計基準なし')+(f.time_method?'（'+f.time_method+'）':'')),E('p','追加補正：'+(Object.entries(f.effects).map(([k,v])=>(fs[k]||k)+' '+(v>0?'+':'')+v).join(' ／ ')||'根拠のある加減点なし')));
+ if(f.career)h.append(E('p','出馬表通算：'+f.career.starts+'走、'+f.career.wins+'勝・2着'+f.career.seconds+'・3着'+f.career.thirds));
+ if(f.prior.length)h.append(table(['日付・場・R','公式格・組','着順','走破時計','着差','今回との格差・根拠','相手事前成績','今回出走馬との直接対戦'],f.prior.map(p=>[p.date+' '+p.venue+' '+p.race+'R',p.class_label,p.rank+'/'+p.starters,p.time_sec!=null?p.time_sec.toFixed(1)+'秒':'時計未収録',p.margin_sec!=null?(p.margin_sec>0?'+':'')+p.margin_sec+'秒':p.margin_raw||'時計未収録',p.relation+'／'+(p.class_method||'順位補正なし'),p.opponent_n+'/'+p.opponent_total+'頭'+(p.opponent_strength!=null?' (指数'+p.opponent_strength+')':''),p.head_to_head.map(a=>a.no+'番に'+a.result+'（相手'+a.rank+'着）').join('／')||'直接対戦なし'])));
+ else h.append(E('p','取得済み過去日付に本人の確定着順が見つかりません。格・相手は捏造しません。'));
+ d.append(h)}host.append(d,E('small','プラス着差は勝ち馬の2着との差、マイナスは勝ち馬からの遅れ。組数は場別の実績で評価し、異なる競馬場で格付を直接同一視しません。'));
+ }else host.append(E('p','公式データとの照合結果なし。更新後に確認してください。'));
+ if(x?.candidate){host.append(E('h3','今回の改良モデル推定（検証中も表示）'),table(['券種','格・相手補正','乱数調整'],Object.keys(kinds).map(k=>[kinds[k],x.candidate[k].choice+' ('+(100*x.candidate[k].p).toFixed(1)+'%)',x.candidate_noise[k].choice+' ('+(100*x.candidate_noise[k].p).toFixed(1)+'%)'])))}
+
+ if(x?.choices){host.append(E('h3',r.venue+' '+r.race+'R：独立検証モデル'),table(['券種','馬番','推定確率','モデル','状態'],Object.entries(x.choices).map(([k,p])=>[kinds[k],p.choice,(p.p*100).toFixed(1)+'%',name[p.model],status[p.status]||p.status])),E('small','従来の予想・信頼度とは別の参考表示。検証済みの改善候補だけ切り替えます。'));
+ const d=E('details');d.append(E('summary','能力補正の内訳'),table(['馬番','合計点','過去走','根拠'],Object.entries(x.features).map(([no,f])=>[no,(f.adjust>0?'+':'')+f.adjust,f.runs,Object.entries(f.effects).map(([k,v])=>fs[k]+':'+(v>0?'+':'')+v).join(' / ')||'資料不足'])));host.append(d)}
+ if(data?.coverage){const c=data.coverage;host.append(E('p','今回の取込：格・条件判別 '+c.classified+'/'+c.races+'R｜過去走照合 '+c.history_matched+'/'+c.horses+'頭｜通算のみ '+c.career_only+'頭｜相手照合 '+c.opponent_matched+'頭｜履歴なし '+c.history_missing+'頭'))}if(!data?.all){host.append(E('p','発走前の検証データを蓄積中。'));return}
+ const a=data.all,t=data.today;
+ host.append(E('p','新版累計 '+a.saved+'R保存 / '+a.settled+'R照合 / 人気取得照合 '+a.market_n+'R'),E('p','本日 '+t.saved+'R保存 / '+t.settled+'R照合 / 人気取得照合 '+t.market_n+'R'));
+ host.append(table(['比較モデル',...Object.values(kinds)],Object.keys(a.models).map(m=>[name[m],...Object.keys(kinds).map(k=>rate(a.models[m][k]))])));
+ host.append(E('p','1番人気が勝ったのにAI本命が外れた：'+rate(a.favorite_miss)+' ／ AI評価4位以下：'+rate(a.favorite_below3)),E('p','上位3人気が3着以内を独占：'+rate(a.popular_top3)));
+ const d=E('details');d.append(E('summary','人気別・能力差別・競馬場別'),E('h3','発走前人気順位別'),table(['人気','単勝実績','複勝実績','AI本命にした時の単勝'],Object.keys(a.rank).sort((a,b)=>+a-+b).map(k=>[k,rate(a.rank[k].win),rate(a.rank[k].place),rate(a.pick_rank[k])])),E('h3','能力上位2頭差（点）'),table(['差','現行単勝'],Object.entries(a.gaps).map(([k,v])=>[k,rate(v)])),E('h3','競馬場ごとの現行 / 改良'),table(['競馬場','単勝 現行','単勝 格','単勝 乱数','複勝 現行','馬連 現行','ワイド 現行'],Object.entries(data.venues).map(([v,x])=>[v,rate(x.models.current.win),rate(x.models.class.win),rate(x.models.class_noise.win),rate(x.models.current.place),rate(x.models.current.pair),rate(x.models.current.wide)])),E('p','補正に使用した過去走数（延べ）：'+Object.entries(a.evidence).map(([k,n])=>(fs[k]||k)+' '+n).join(' / ')));host.append(d);
+ host.append(E('p','旧版の保存記録 '+(data.previous_saved||0)+'Rは保持。新版とは混合しません。'),E('h3','検証進捗（全場）'),table(['券種','採用モデル','状態','照合','日数'],Object.entries(data.policy.global).map(([k,p])=>[kinds[k],name[p.model],status[p.status]||p.status,p.n+'/'+p.need,p.days])));
+ host.append(E('small','新規モデルは30,000回ずつの独立検証。候補採用は日付分離の検証と改善幅・下限を条件に、別欄のみ。中央・転入情報が不足する場合は補正なし。的中を保証しません。'))
+}
+async function tick(){if(!busy&&Date.now()-stamp>=30000){busy=true;stamp=Date.now();try{const r=await fetch('data/stats.json?favorite='+stamp,{cache:'no-store'});if(r.ok)data=(await r.json()).market_audit}catch{}finally{busy=false}}render()}
+setInterval(tick,2000);tick();
+})();
+
+</script>
 </html>
