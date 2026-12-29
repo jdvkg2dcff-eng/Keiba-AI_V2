@@ -339,3 +339,7 @@ process = _wrap_accuracy_first(process)
 # KeibaAI favorite audit v2
 from keiba_market_audit_v2 import wrap as _wrap_market_audit_v2
 process = _wrap_market_audit_v2(process)
+
+# KeibaAI elite ultra ranking v5
+from keiba_elite_ultra import wrap as _keiba_elite_ultra_wrap
+process = _keiba_elite_ultra_wrap(process)

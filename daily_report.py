@@ -238,5 +238,30 @@ _keiba_market_old_format = format_report
 def format_report(r):
     return _keiba_market_insert(_keiba_market_old_format(r), r)
 
+# KeibaAI ultra daily v5
+_keiba_ultra_old_report = format_report
+def format_report(*args, **kwargs):
+    out = _keiba_ultra_old_report(*args, **kwargs)
+    try:
+        import json
+        from pathlib import Path
+        s=json.loads(Path('data/stats.json').read_text(encoding='utf8')).get('elite',{})
+        c=s.get('policy',{}).get('champion',{})
+        if not c:return out
+        lines=['■ ULTRA 実測採用判定 '+c['status']+' / '+c['selected'],
+               '同一レース '+str(c['n'])+'/'+str(c['need'])+'R / '+str(c['days'])+'/'+str(c['need_days'])+'日']
+        rc=s.get('research',{}).get('policy',{}).get('global',{})
+        if rc:lines.append('研究候補 '+rc['status']+' / '+rc['selected']+' / 最大比較 '+str(rc['n'])+'R')
+        ul=s.get('ultra',{})
+        if ul:lines.append('追加木モデル学習 '+str(ul.get('tree_train',0))+'R / レース別エラー '+str(len(ul.get('race_errors',[])))+'件')
+        roi=s.get('quality_today',{}).get('roi',{}).get('published',{})
+        for k,lab in [('win','単勝'),('place','複勝'),('pair','馬連'),('wide','ワイド')]:
+            q=s['today'][k];a=roi.get(k,{})
+            line=lab+' '+str(q['hit'])+'/'+str(q['n'])+'点'+(' '+format(q['hit']/q['n']*100,'.1f')+'%' if q['n'] else ' 未照合')
+            if a.get('n'):line+=' / 仮想回収率 '+format(a['return_yen']/a['n'],'.1f')+'%（'+str(a['n'])+'点）'
+            lines.append(line)
+        return out+'\n'+'\n'.join(lines)
+    except Exception:return out
+
 if __name__=="__main__":
     main()

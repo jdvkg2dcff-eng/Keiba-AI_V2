@@ -1441,4 +1441,87 @@ cleanup();refresh();setInterval(refresh,60000);document.getElementById('reload')
 })();
 
 </script>
+
+<script>
+// KeibaAI elite ultra v5
+(function(){
+'use strict';
+const E=(tag,text)=>{let e=document.createElement(tag);if(text!=null)e.textContent=text;return e},pct=p=>Number.isFinite(p)?(p*100).toFixed(1)+'%':'—';
+let host,sig='',stats=null;
+const model=m=>({prior:'公式データ基準モデル',early:'簡易モデル（初期型の再構成）',learned:'学習済み順位モデル',linear:'線形学習',nonlinear:'非線形学習',ensemble:'統合学習',final_control:'FINAL比較基準',research_tree:'競走内順位・勾配ブースティング木',research_pace_v2:'脚質×ペース変動',research_pace:'展開変動モデル',research_local:'競馬場別学習',research_market:'市場比較',research_blend:'能力＋市場統合',published:'公開予測',legacy:'従来モデル',current_guard:'従来モデル（比較基準）'}[m]||(String(m).startsWith('reference_')?'参考：'+String(m).slice(10):m));
+const fresh=e=>Number.isFinite(Date.parse(e?.source_at||e?.at))&&Date.now()-Date.parse(e.source_at||e.at)<=900000&&Date.now()>=Date.parse(e.source_at||e.at);
+const kind={win:'単勝',place:'複勝',pair:'馬連',wide:'ワイド'};
+function table(headers,rows){let t=E('table'),tr=E('tr');headers.forEach(x=>tr.append(E('th',x)));t.append(tr);rows.forEach(row=>{let tr=E('tr');row.forEach(x=>tr.append(E('td',x)));t.append(tr)});let d=E('div');d.className='scroll';d.append(t);return d}
+function render(){
+ let r,all;try{r=current();all=races}catch{return}if(!r||!Array.isArray(all))return;
+ if(!host){let a=document.getElementById('raceMeta')?.closest('section');if(!a)return;host=E('section');host.id='keiba-elite-panel';a.after(host)}
+ let today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ let list=all.filter(x=>x.date===today&&x.elite?.picks&&!x.completed&&Date.parse(x.elite.start)>Date.now());
+ let e=r.elite,p=e?.picks,ss=JSON.stringify([r.date,r.venue,r.race,r.completed,e?.at,stats?.saved,stats?.settled,stats?.policy?.day,stats?.policy?.model,Math.floor(Date.now()/30000),list.map(x=>[x.venue,x.race,x.elite.at])]);if(ss===sig)return;sig=ss;
+ host.replaceChildren(E('h2','KeibaAI ULTRA・公式データ予想'));
+ if(stats?.policy){let a=stats.policy;host.append(E('p',model(a.model)+' ／ 履歴評価候補 '+a.n+'R・'+a.days+'日 ／ '+a.status));if(a.champion){let c=a.champion;host.append(E('h3','実測による採用判定'),E('p',c.status+' ／ '+model(c.selected)+' ／ '+c.reason),E('p','全候補の同一レース比較 '+c.n+'/'+c.need+'R・'+c.days+'/'+c.need_days+'日（前日まで）'));if(c.test_n)host.append(E('small','選定 '+c.selection_n+'R ／ 後半評価 '+c.test_n+'R ／ 候補 '+model(c.candidate)+' ／ 平均的中率差 '+pct(c.delta_hit)+' ／ LogLoss改善 '+(c.delta_logloss??0).toFixed(3)))}if(a.validation){let v=a.validation;host.append(E('small','時系列検証：学習 '+v.train+'R ／ 調整 '+v.tune+'R ／ 最終評価 '+v.test+'R（再構成）／ 候補 '+model(v.candidate)+' ／ '+(v.passed?'通過':'不採用')));host.append(table(['モデル','単勝','複勝','馬連','ワイド','LogLoss'],Object.entries(v.models).map(([k,x])=>[model(k),...Object.keys(kind).map(y=>pct(x.rates[y])),x.logloss.toFixed(3)])))}}
+ else host.append(E('p','学習状況取得待ち'));
+ if(stats?.research){
+  const z=stats.research,c=z.policy.global,l=z.policy.venues?.[r.venue];
+  host.append(E('h3','研究モデルの独立評価'),E('p','全場 '+c.status+' ／ '+model(c.selected)+' ／ 最大 '+c.n+'/'+c.need+'R'),E('small','独立評価期間 '+c.test_from+' ～ '+c.test_end+'未満 ／ '+c.reason));
+  if(l)host.append(E('p',r.venue+' '+l.status+' ／ '+model(l.selected)+' ／ 最大 '+l.n+'/'+l.need+'R'));
+  host.append(E('small','競馬場別学習 '+z.local_venues.join('・')+' ／ 発走前オッズ保存 '+z.market_saved+'R ／ FINAL比較基準 '+z.control_saved+'R'));
+  host.append(table(['比較候補','照合R'],Object.entries(c.counts).map(([k,v])=>[model(k),v])));
+ }
+ if(stats?.ultra){
+  const u=stats.ultra;
+  host.append(E('h3','ULTRA 学習・稼働監査'),E('p','木モデル学習 '+u.tree_train+'R ／ レース別エラー '+u.race_errors.length+'件'));
+  if(u.training_error)host.append(E('small','今回の木モデル学習失敗：'+u.training_error+'（従来予測を維持）'));
+  if(u.tree_validation){let v=u.tree_validation;host.append(E('small','履歴再構成・独立評価 '+v.n+'R ／ LogLoss '+v.base_logloss.toFixed(3)+' → '+v.logloss.toFixed(3)));host.append(table(['評価',...Object.values(kind)],[['基準',...Object.keys(kind).map(k=>pct(v.base[k]))],['木モデル',...Object.keys(kind).map(k=>pct(v.candidate[k]))]]))}
+  if(u.progress)host.append(table(['研究候補','現在の実測照合R'],Object.entries(u.progress).map(([k,v])=>[model(k),v])));
+  host.append(E('small','上は現在の照合数。採用判定は別の月次固定期間。'));
+ }
+ host.append(E('h3',r.venue+' '+r.race+'R'));
+ if(!p)host.append(E('p','発走前に保存した予測なし（データ不足・未取得・発走後）'));
+ else{
+  host.append(E('p',model(e.model)+' ／ '+(r.completed?'保存済みの発走前予測':'発走前保存')+' ／ '+new Date(e.at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})));
+  if(!r.completed&&!fresh(e))host.append(E('p','取得から15分超過：参考表示。A/S抽出対象外。'));
+  if(e.pace_scenarios)host.append(E('small','ペース仮定（遅い／標準／速い）：'+e.pace_scenarios.map(pct).join(' / ')+'。実測ではありません。'));
+  if(e.low_coverage)host.append(E('p','過去走不足：参考予測。高信頼度対象外。'));
+  if(e.market_at)host.append(E('small','市場比較の取得時刻：'+new Date(e.market_at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})));
+  else host.append(E('small','発走前オッズ未取得：市場モデルは対象外。'));
+  const name=no=>r.horses.find(h=>String(h.no)===no)?.name||'';
+  const desc=s=>s.split('-').map(n=>n+' '+name(n)).join(' / ');
+  host.append(table(['券種','対象','推定確率','実測信頼度','検証件数','実測率','下限'],Object.keys(kind).map(k=>[kind[k],desc(p[k].choice),pct(p[k].p),(!r.completed&&!fresh(e)&&['A','S'].includes(p[k].grade)?'参考（古い情報）':p[k].grade)+' ('+p[k].scope+')',p[k].n+'件',pct(p[k].rate),pct(p[k].lower)])));
+  if(e.candidate&&e.candidate_model!==e.model)host.append(E('h4','検証中の候補（参考）'),table(['券種','対象','推定確率'],Object.keys(kind).map(k=>[kind[k],desc(e.candidate[k].choice),pct(e.candidate[k].p)])));
+  if(e.challengers){let a=Object.entries(e.challengers).filter(([k,v])=>k.startsWith('research_')||k==='final_control');if(a.length){let d=E('details');d.append(E('summary','研究中の予測比較（未採用を含む）'),table(['モデル',...Object.values(kind)],a.map(([k,v])=>[model(k),...Object.keys(kind).map(y=>v.picks[y].choice+' '+pct(v.picks[y].p))])));host.append(d)}}
+  let q=e.probabilities;if(q){let ns=Object.keys(q.win).sort((a,b)=>q.win[b]-q.win[a]);host.append(table(['印','馬','単勝','複勝','前走クラス','脚質'],ns.map((n,i)=>[['◎','○','▲','△'][i]||'—',n+' '+name(n),pct(q.win[n]),pct(q.place[n]),e.evidence?.[n]?.class_previous||'未取得',e.evidence?.[n]?.style||'不明'])));
+   const f=e.evidence?.[ns[0]];if(f)host.append(E('p','本命の根拠：'+f.class_change+'。近走履歴 '+f.runs+'走、時計 '+f.speed_runs+'走、同馬場 '+f.going_runs+'走、騎手同場 '+f.jockey_runs+'走、直接対戦 '+f.direct_runs+'件。脚質 '+f.style+'。'+(f.extra?.[2]?' 馬体重の過去比較あり。':' 馬体重の過去比較なし。')))}
+ }
+ host.append(E('h3','本日の検証済みワイドA/S'));
+ const trusted=list.filter(x=>fresh(x.elite)&&x.elite.picks.wide.p>=.7&&['A','S'].includes(x.elite.picks.wide.grade));
+ if(trusted.length)host.append(table(['レース','組合せ','推定','実測下限','信頼度'],trusted.map(x=>{let p=x.elite.picks.wide;return [x.venue+' '+x.race+'R',p.choice,pct(p.p),pct(p.lower),p.grade]})));else host.append(E('p','該当なし'));
+ host.append(E('h3','参考：本日のワイド推定70%以上'));
+ const matches=list.filter(x=>x.elite.picks.wide.p>=.7).sort((a,b)=>b.elite.picks.wide.p-a.elite.picks.wide.p);
+ if(matches.length)host.append(table(['レース','組合せ','ワイド','同組馬連','実測信頼度'],matches.map(x=>{let p=x.elite.picks.wide;return [x.venue+' '+x.race+'R',p.choice,pct(p.p),pct(x.elite.probabilities?.pair?.[p.choice]),(fresh(x.elite)?p.grade:'参考（古い情報）')]})));
+ else host.append(E('p','該当なし（発走前の保存済み予測のみ）'));
+ if(stats?.all){host.append(E('h3','実際の発走前予測の成績'),E('p','保存 '+stats.saved+'R ／ 照合 '+stats.settled+'R'));host.append(table(['券種','公開予測的中率','従来モデル的中率'],Object.entries(stats.all).map(([k,a])=>[kind[k],a.n?pct(a.hit/a.n)+' ('+a.hit+'/'+a.n+')':'—',a.baseline_n?pct(a.baseline_hit/a.baseline_n)+' ('+a.baseline_hit+'/'+a.baseline_n+')':'—'])))}
+ if(stats?.comparison&&Object.keys(stats.comparison).length){host.append(E('h3','保存済み各モデルの実測成績'),table(['モデル','照合数','単勝','複勝','馬連','ワイド','LogLoss'],Object.entries(stats.comparison).map(([k,x])=>[model(k),x.n,...Object.keys(kind).map(y=>pct(x.rates[y])),x.logloss.toFixed(3)])))}
+ let quality=stats?.quality;
+ if(quality){
+   host.append(E('h3','公開予測の条件別実績'));
+   for(const [key,label] of [['venue','競馬場'],['distance','距離(m)'],['class','クラス'],['going','馬場']]){
+      let rows=Object.entries(quality.groups?.[key]||{}).sort((a,b)=>b[1].n-a[1].n);
+      if(!rows.length)continue;
+      let details=E('details');details.append(E('summary',label),table([label,'照合R',...Object.values(kind)],rows.map(([v,a])=>[v,a.n,...Object.keys(kind).map(k=>pct(a.hits[k]/a.n))])));host.append(details);
+   }
+   let bands=Object.entries(quality.bands||{}).flatMap(([k,bs])=>Object.entries(bs).map(([b,v])=>[kind[k],b+'–'+(Number(b)+10)+'%',v.n,pct(v.p_sum/v.n),pct(v.hit/v.n),((v.p_sum-v.hit)/v.n*100).toFixed(1), (v.brier_sum/v.n).toFixed(3)]));
+   if(bands.length){let d=E('details');d.append(E('summary','確率の校正（推定と実測の差）'),table(['券種','確率帯','件数','平均推定','実測','過大評価pt','Brier'],bands));host.append(d)}
+   let roi=Object.entries(quality.roi||{}).flatMap(([m,ks])=>Object.entries(ks).filter(([k,v])=>v.n).map(([k,v])=>[model(m),kind[k],v.n,pct(v.hit/v.n),pct(v.return_yen/(100*v.n))]));
+   if(roi.length){let d=E('details');d.append(E('summary','公式払戻による仮想回収率（1点100円・欠損除外）'),table(['モデル','券種','照合点','的中率','回収率'],roi));host.append(d)}
+ }
+ host.append(E('small','確率は順位モデルによる推定。S/Aは発走前保存分の実測根拠が必要。従来のシミュレーションは比較・参考用で、予測精度の保証はありません。'));
+ // Distinguish legacy automated panels without removing the user's simulator or logs.
+ for(let s of document.querySelectorAll('section')){if(s===host)continue;let h=s.querySelector('h2');if(!h||h.dataset.eliteLegacy)continue;if(/^(自動予想|Phase 6 自動分析|ワイド\d+%以上のレース|参考：ワイド推定|本日の条件抽出)$/.test(h.textContent.trim())){h.textContent='従来モデル：'+h.textContent;h.dataset.eliteLegacy='1'}}
+}
+async function refresh(){try{let r=await fetch('data/stats.json',{cache:'no-store'});if(r.ok){let x=await r.json();stats=x.elite||null;sig='';render()}}catch{}}
+setInterval(render,1800);setInterval(refresh,60000);render();refresh();
+})();
+
+</script>
 </html>
