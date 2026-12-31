@@ -1524,4 +1524,46 @@ setInterval(render,1800);setInterval(refresh,60000);render();refresh();
 })();
 
 </script>
+
+<script>
+// KeibaAI accuracy-first v3
+(function(){
+'use strict';
+const E=(t,x)=>{let e=document.createElement(t);if(x!==undefined)e.textContent=x;return e};
+const P=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'—';
+const K={win:'単勝',place:'複勝',pair:'馬連',wide:'ワイド'};
+const L={ADOPT:'当地検証通過',KEEP:'改善未確認',WAIT:'未検証',UNAVAILABLE:'候補取得不可',CALIBRATED:'補正検証通過',CONTEXT_KEEP:'条件別で悪化・旧を維持'};
+let host,stats,last='';
+function table(head,rows){let box=E('div'),t=E('table');box.style.overflowX='auto';for(const [i,row] of [head,...rows].entries()){let tr=E('tr');row.forEach(v=>tr.append(E(i?'td':'th',v)));t.append(tr)}box.append(t);return box}
+function fresh(x){let a=Date.parse(x?.at),s=Date.parse(x?.start),f=Date.parse(x?.source_at),n=Date.now();return f<=a&&a<=n&&n<s&&n-f<=900000}
+function render(){
+ let r;try{r=current()}catch{return}if(!r)return;
+ if(!host){let a=document.getElementById('keiba-elite-panel');if(!a)return;host=E('section');host.id='keiba-accuracy-first';a.before(host);
+ // Preserve original outputs in a collapsed detail area rather than remove them.
+ let d=E('details');d.append(E('summary','従来ULTRA・詳細検証を表示'));a.before(d);d.append(a)}
+ const e=r.track_calibration;
+ let sig=JSON.stringify([r.venue,r.race,e,stats,Math.floor(Date.now()/30000)]);if(sig===last)return;last=sig;
+ host.replaceChildren(E('h2','KeibaAI 精度検証'),E('h3',r.venue+' '+r.race+'R'));
+ if(e&&fresh(e)){
+ host.append(table(['券種','予測対象','採用状況','元推定*','補正推定'],['place','win','pair','wide'].filter(k=>e.picks[k]).map(k=>{let p=e.picks[k];return[K[k],p.choice+(p.choice!==p.base_choice?' (旧 '+p.base_choice+')':''),L[p.selection]||'未検証',P(p.raw),P(p.adjusted)]})));
+ let selected=Object.entries(e.picks).filter(([k,p])=>p.selection==='ADOPT');
+ let audit=e.picks.place?.context_audit||[];
+ if(audit.length)host.append(E('h3','同条件・従来複勝の実測'),table(['条件','区分','件数','的中率','平均推定'],audit.map(a=>[a.axis,a.value,a.n,P(a.rate),P(a.mean_p)])));
+ if(selected.length)host.append(table(['券種','比較モデル','独立評価件数','旧→候補的中率'],selected.map(([k,p])=>[K[k],p.model,p.paired_test_n,P(p.paired_base_rate)+' → '+P(p.paired_rate)])));
+ }else host.append(E('p','発走前の最新評価が未取得、または期限切れです。'));
+ const direct=stats?.direct_place;
+ if(direct)host.append(E('p','複勝専用モデル：'+({SHADOW:'履歴評価通過・実測蓄積中',KEEP:'履歴評価未通過',WAIT:'学習不足',ERROR:'学習エラー'}[direct.status]||'未取得')+'（学習 '+(direct.train_n||0)+' / 履歴評価 '+(direct.test_n||0)+'R）'));
+ let v=stats?.venues||{},order=['水沢','高知','笠松','園田'];let vs=Object.keys(v).sort((a,b)=>(order.includes(a)?order.indexOf(a):99)-(order.includes(b)?order.indexOf(b):99)||a.localeCompare(b));
+ let rows=vs.filter(n=>v[n].place).map(n=>{let x=v[n].place;return[n,x.all.n,P(x.all.rate),x.high.n,P(x.high.rate)]});
+ if(rows.length)host.append(E('h3','競馬場別・複勝実測'),table(['競馬場','件数','的中率','元90%以上件数','同実測率'],rows));
+ else host.append(E('p',stats?.error?'評価処理に失敗：'+stats.error:'実測記録不足。未検証。'));
+ const issued=(stats?.issued||[]).filter(x=>x.venue===r.venue);
+ if(issued.length)host.append(E('h3','導入後の独立記録'),table(['券種','件数','旧的中','候補的中'],issued.map(x=>[K[x.kind],x.n,x.base_hit,x.candidate_hit])));
+ host.append(E('small','* 元推定は未校正の可能性があります。補正値は同場・同モデルの独立期間で改善した場合のみ表示。候補採用は券種別の独立月次比較に合格した場合のみ。従来A/Sとは別の研究結果であり、的中保証ではありません。'));
+}
+async function refresh(){try{let q=await fetch('data/stats.json',{cache:'no-store'});if(q.ok){stats=(await q.json()).track_calibration;last=''}}catch{}render()}
+setInterval(render,2000);setInterval(refresh,60000);refresh();
+})();
+
+</script>
 </html>

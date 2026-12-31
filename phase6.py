@@ -343,3 +343,7 @@ process = _wrap_market_audit_v2(process)
 # KeibaAI elite ultra ranking v5
 from keiba_elite_ultra import wrap as _keiba_elite_ultra_wrap
 process = _keiba_elite_ultra_wrap(process)
+
+# KeibaAI accuracy first v3 compatible
+from keiba_accuracy_first_v3 import wrap as _wrap_accuracy_first_v3
+process = _wrap_accuracy_first_v3(process)

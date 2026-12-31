@@ -661,7 +661,7 @@ def main(races,current,history,now,state_path,clock=None,raw_zip=None):
     path=Path(state_path);state=json.loads(path.read_text(encoding='utf8'))
     root=state.setdefault('elite_pro_v2',{'records':{},'policy':{}});recs=root['records'];day=now.astimezone(JST).strftime('%Y%m%d');iso=now.astimezone(JST).date().isoformat()
     # State remains inside existing backed-up ledger; existing forecasts untouched.
-    need_fit=root.get('policy',{}).get('day')!=day or root.get('research_fit_day')!=day or root.get('ultra_fit_day')!=day
+    need_fit=root.get('policy',{}).get('day')!=day or root.get('research_fit_day')!=day or root.get('ultra_fit_day')!=day or root.get('accuracy_direct_day')!=day
     book,examples=dataset(history,day,need_fit)
     if root.get('policy',{}).get('day')!=day:
         try:root['policy']={'day':day,**train(examples)};root.pop('ultra_base_training_error',None)
@@ -672,6 +672,19 @@ def main(races,current,history,now,state_path,clock=None,raw_zip=None):
             else:root['policy']={'day':day,**train([])}
             root['policy'].pop('champion',None)
     policy=root['policy']
+    # Accuracy First v3 direct place candidate
+    from keiba_place_direct import prepare as _direct_prepare, independent_candidate as _direct_pick
+    if root.get('accuracy_direct_day')!=day:
+        try:
+            def _fixed_prior_place(x):
+                ns=[str(i+1) for i in range(len(x))]
+                z=probs(weights(x,spec(PRIOR)),ns)['place']
+                return [z[n] for n in ns]
+            root['accuracy_direct_model'],root['accuracy_direct_info']=_direct_prepare(examples,day,_fixed_prior_place)
+        except Exception as exc:
+            root['accuracy_direct_model']=None
+            root['accuracy_direct_info']={'status':'ERROR','error':type(exc).__name__}
+        root['accuracy_direct_day']=day
     if root.get('research_fit_day')!=day:
         try:root['research_local_models']=research_models(examples,policy)
         except Exception as exc:print('Ultra local fit unavailable:',type(exc).__name__,flush=True)
@@ -792,6 +805,21 @@ def main(races,current,history,now,state_path,clock=None,raw_zip=None):
             done=clock()
             if done>=st:continue
             z={'source_at':now.isoformat(),'pace_scenarios':pace[1] if pace is not None else None,'research_version':VERSION,'research_selected':selected,'market_at':odds_at,'low_coverage':low_coverage,'meta':{'venue':r['venue'],'distance':nval(m.get('距離')),'class':classify(m).get('label'),'going':m.get('馬場')},'publication':ch['status'],'baseline_picks':picks(oldq) if oldq else {},'challengers':challengers,'live_win':q['win'],'baseline_win':oldq['win'] if oldq else None,'at':done.isoformat(),'start':st.isoformat(),'active':nos,'model':chosen,'candidate_model':policy['model'],'candidate':candidate,'picks':top,'probabilities':q,'evidence':dict(zip(nos,notes)),'baseline':baseline,'result':None}
+            # Store prospective place-only shadow and pre-race diagnostic context separately.
+            try:
+                if not low_coverage:
+                    direct=_direct_pick(x,nos,root.get('accuracy_direct_model'))
+                    if direct:z['accuracy_direct_pick']=direct
+                coverage=sum(n['runs']>=3 for n in notes)/len(notes)
+                transfers=float(np.mean(x[:,19]>0))
+                front=sum(n['style']=='逃げ・先行' for n in notes)
+                z['accuracy_context']={'coverage':'充足' if coverage>=.8 else '不足','transfer':'多' if transfers>=.25 else '少','pace':'先行候補3頭以上' if front>=3 else '先行候補2頭以下'}
+            except Exception as exc:
+                print('Accuracy direct candidate unavailable:',type(exc).__name__,flush=True)
+            # Recheck actual completion time before publishing additional candidate.
+            done=clock()
+            if done>=st:continue
+            z['at']=done.isoformat()
             recs[s]=z;r['elite']=z;live+=1
         except Exception as exc:
             race_errors.append({'venue':str(r.get('venue','')),'race':str(r.get('race','')),'error':type(exc).__name__});print('Ultra race skipped:',type(exc).__name__,flush=True)
