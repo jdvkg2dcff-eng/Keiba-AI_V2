@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from keiba_elite_ultra import verified, model_rows, cluster_lower, atomic
 JST=ZoneInfo('Asia/Tokyo')
 KINDS=('win','place','pair','wide')
-VERSION='accuracy-first-v3'
+VERSION='accuracy-first-v4'
 DIRECT='research_place_direct_v1'
 MODELS=('prior','early','linear','nonlinear','ensemble','final_control','legacy','research_pace','research_local','research_market','research_blend','research_tree','research_pace_v2',DIRECT)
 MARKET_MODELS={'research_market','research_blend'}
@@ -44,6 +44,15 @@ def settled(key,r,state,today):
         place=r.get('payouts',{}).get('place')
         return not place or set(place)==set(r['result']['place'])
     except (TypeError,ValueError,KeyError,AttributeError):return False
+def kind_key(k,r):
+    return ('place2' if len(r.get('active',[]))<=7 else 'place3') if k=='place' else k
+
+def official_place_ok(r):
+    try:
+        p=r['payouts']['place']
+        return bool(p) and set(p)==set(r['result']['place']) and all(type(v) is int and v>0 for v in p.values())
+    except (KeyError,TypeError,AttributeError):return False
+
 def group_rows(state,today):
     first=(date.fromisoformat(today[:7]+'-01')-timedelta(days=WINDOW)).isoformat()
     groups=defaultdict(list);summary=defaultdict(list);pairs=defaultdict(list);issued=defaultdict(list);contexts=defaultdict(list);context_pairs=defaultdict(list)
@@ -52,26 +61,28 @@ def group_rows(state,today):
         d,venue,_=key.split('|')
         models=model_rows(r)
         for k in KINDS:
+            if k=='place' and not official_place_ok(r):continue
+            kk=kind_key(k,r)
             x=r.get('picks',{}).get(k,{})
             p=x.get('p');c=x.get('choice')
             if not prob(p) or not isinstance(c,str):continue
             if len(c.split('-'))!=(1 if k in ('win','place') else 2) or not set(c.split('-'))<=set(r['active']):continue
             y=int(c in r['result'][k]);row=(d,float(p),y)
-            groups[(venue,r['model'],k,band(p))].append(row)
+            groups[(venue,r['model'],kk,band(p))].append(row)
             summary[(venue,k)].append(row)
             dimensions=context(r)
-            for axis,value in dimensions.items():contexts[(venue,k,r['model'],axis,value)].append(row)
+            for axis,value in dimensions.items():contexts[(venue,kk,r['model'],axis,value)].append(row)
             z=r.get('accuracy_first',{}).get('picks',{}).get(k,{})
-            if r.get('accuracy_first',{}).get('version') in ('accuracy-first-v2',VERSION) and r['accuracy_first'].get('at')==r['at'] and z.get('status')=='ADOPT' and z.get('choice') and z.get('base_choice')==c:
+            if r.get('accuracy_first',{}).get('version') in ('accuracy-first-v2','accuracy-first-v3',VERSION) and r['accuracy_first'].get('at')==r['at'] and z.get('status')=='ADOPT' and z.get('choice') and z.get('base_choice')==c:
                 issued[(venue,k)].append((d,int(z['choice'] in r['result'][k]),y))
             for m in MODELS:
                 candidate=valid_pick(models,r,m,k)
                 if not candidate:continue
                 cp,cc=candidate
                 cy=int(cc in r['result'][k])
-                groups[(venue,'candidate:'+m,k,band(cp))].append((d,cp,cy))
-                pairs[(venue,k,r['model'],m)].append((d,cp,cy,float(p),y))
-                for axis,value in dimensions.items():context_pairs[(venue,k,r['model'],m,axis,value)].append((d,cy-y))
+                groups[(venue,'candidate:'+m,kk,band(cp))].append((d,cp,cy))
+                pairs[(venue,kk,r['model'],m)].append((d,cp,cy,float(p),y))
+                for axis,value in dimensions.items():context_pairs[(venue,kk,r['model'],m,axis,value)].append((d,cy-y))
     return groups,summary,pairs,issued,contexts,context_pairs
 
 def valid_pick(models,r,m,k):
@@ -205,26 +216,27 @@ def annotate(r,policies,selection,contexts,veto,today,now):
     if ids!=set(e.get('active',[])):return
     picks={};models=model_rows(e)
     for k in KINDS:
+        kk=kind_key(k,e)
         x=e.get('picks',{}).get(k,{});p=x.get('p');choice=x.get('choice')
         if not prob(p) or not isinstance(choice,str):continue
         parts=choice.split('-');need=1 if k in ('win','place') else 2
         if len(parts)!=need or len(set(parts))!=need or not set(parts)<=ids:continue
-        base_choice=choice;base_p=p;base_model=e['model'];sel=selection.get((r['venue'],k,base_model),{})
+        base_choice=choice;base_p=p;base_model=e['model'];sel=selection.get((r['venue'],kk,base_model),{})
         m=sel.get('model');candidate=valid_pick(models,e,m,k) if sel.get('status')=='ADOPT' else None
-        blocked=[{'axis':axis,'value':value,**veto[(r['venue'],k,base_model,m,axis,value)]} for axis,value in context(e).items() if (r['venue'],k,base_model,m,axis,value) in veto] if candidate else []
+        blocked=[{'axis':axis,'value':value,**veto[(r['venue'],kk,base_model,m,axis,value)]} for axis,value in context(e).items() if (r['venue'],kk,base_model,m,axis,value) in veto] if candidate else []
         selected=bool(candidate) and not blocked
         if selected:p,choice=candidate
         key='candidate:'+m if selected else base_model
-        pol=policies.get((r['venue'],key,k,band(p)),{'status':'WAIT','train':metrics([]),'test_raw':metrics([]),'shift':None})
+        pol=policies.get((r['venue'],key,kk,band(p)),{'status':'WAIT','train':metrics([]),'test_raw':metrics([]),'shift':None})
         adjusted=shift(p,pol['shift']) if pol['status']=='CALIBRATED' else None
-        picks[k]={'choice':choice,'raw':p,'adjusted':adjusted,'status':pol['status'],
+        picks[k]={'choice':choice,'target':kk,'raw':p,'adjusted':adjusted,'status':pol['status'],
                   'band':band(p),'train_n':pol['train']['n'],'test_n':pol['test_raw']['n'],
                   'test_rate':pol['test_raw']['rate'],'base_choice':base_choice,'base_raw':base_p,
                   'model':m if selected else base_model,'selection':'ADOPT' if selected else ('CONTEXT_KEEP' if blocked else ('UNAVAILABLE' if sel.get('status')=='ADOPT' else sel.get('status','WAIT'))),
-                  'context_veto':blocked,'context_audit':context_audit(contexts,r['venue'],k,base_model,e),
+                  'context_veto':blocked,'context_audit':context_audit(contexts,r['venue'],kk,base_model,e),
                   'paired_test_n':sel.get('test_n',0),'paired_rate':sel.get('candidate',{}).get('rate') if selected else None,
                   'paired_base_rate':sel.get('baseline',{}).get('rate') if selected else None}
-    r['track_calibration']={'version':VERSION,'start':e['start'],'at':e['at'],'source_at':e['source_at'],'model':e['model'],'picks':picks}
+    r['track_calibration']={'version':VERSION,'start':e['start'],'at':e['at'],'source_at':e['source_at'],'model':e['model'],'active':sorted(ids,key=int),'picks':picks}
 def run(races,now,state_path,clock=None):
     state=json.loads(Path(state_path).read_text(encoding='utf8'))
     today=now.astimezone(JST).date().isoformat()

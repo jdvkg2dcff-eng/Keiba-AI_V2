@@ -1320,43 +1320,41 @@ setInterval(tick,2000);tick();
 
 </script>
 <script>
-// KeibaAI dedicated place extraction v1
+// KeibaAI dedicated place extraction v4
 (function(){
 'use strict';
 const E=(tag,t)=>{const e=document.createElement(tag);if(t!=null)e.textContent=t;return e};
 const pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'—';
-const names={current:'現行',early:'初期型',ability:'能力査定',flow:'展開型'};
 let host,races=[],last=0,busy=false,error='',sig='';
-function dayJST(){let p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());let v=Object.fromEntries(p.map(x=>[x.type,x.value]));return v.year+'-'+v.month+'-'+v.day}
-function verified(p){return (p.grade==='A'||p.grade==='S')&&p.n>=40&&p.days>=5&&Number.isFinite(p.lower)&&p.lower>=(p.grade==='S'?.8:.7)&&p.p>=(p.grade==='S'?.8:.7)}
+function dayJST(){return new Date(Date.now()+32400000).toISOString().slice(0,10)}
 function valid(r,now){
- const c=r.accuracy_first,m=r.model_compare,p=c?.picks?.place,base=m?.models?.[p?.model]?.picks?.place;
- if(!p||!base||r.completed||m.outcome||r.date!==dayJST()||c.at!==m.at||!(Date.parse(m.main_at)<=Date.parse(m.at)&&Date.parse(m.at)<=Date.parse(c.selected_at)&&Date.parse(c.selected_at)<Date.parse(m.start)&&now<Date.parse(m.start)))return false;
- if(!Number.isFinite(p.p)||p.p<0||p.p>1||p.p!==base.p||String(p.choice)!==String(base.choice))return false;
- let actual=(r.horses||[]).filter(h=>!h.cancelled).map(h=>String(h.no)).sort(),saved=(m.active||[]).map(String).sort();
- return actual.length>=5&&actual.join(',')===saved.join(',')&&actual.includes(String(p.choice));
+ const e=r.track_calibration,p=e?.picks?.place;
+ if(r.completed||r.date!==dayJST()||e?.version!=='accuracy-first-v4'||!p||!Array.isArray(e.active)||!Array.isArray(r.horses))return false;
+ const s=Date.parse(e.start),a=Date.parse(e.at),f=Date.parse(e.source_at);
+ if(!(f<=a&&a<=now&&now<s&&now-f<=900000))return false;
+ const ids=r.horses.filter(h=>!h.cancelled).map(h=>String(h.no)).sort(),saved=e.active.map(String).sort();
+ return ids.length>=5&&new Set(ids).size===ids.length&&ids.join(',')===saved.join(',')&&ids.includes(String(p.choice))&&p.target===(ids.length<=7?'place2':'place3');
 }
 function table(rows){
  const w=E('div');w.className='scroll';w.style.overflowX='auto';const t=E('table'),h=E('tr');
- ['発走','レース','馬番・馬名','複勝推定','検証','実測・件数','モデル'].forEach(x=>h.append(E('th',x)));t.append(h);
- for(const r of rows){let p=r.accuracy_first.picks.place,hh=r.horses.find(x=>String(x.no)===String(p.choice)),tr=E('tr'),time=new Date(r.model_compare.start).toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit'});
- [time,r.venue+' '+r.race+'R',p.choice+' '+(hh?.name||''),pct(p.p),verified(p)?p.grade:(p.grade==='A'||p.grade==='S'?'未確認':p.grade),pct(p.rate)+' / '+p.n+'件',names[p.model]||p.model].forEach(x=>tr.append(E('td',x)));t.append(tr)}
- w.append(t);return w;
+ ['発走','レース','馬番・馬名','複勝対象','補正推定','過去実測・評価数','状態'].forEach(x=>h.append(E('th',x)));t.append(h);
+ for(const r of rows){
+  const e=r.track_calibration,p=e.picks.place,hh=r.horses.find(x=>String(x.no)===String(p.choice)),tr=E('tr'),time=new Date(e.start).toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit'});
+  const status=p.selection==='ADOPT'?'比較通過':p.selection==='CONTEXT_KEEP'?'条件悪化・従来維持':'候補未採用';
+  const calibrated=p.status==='CALIBRATED'&&Number.isFinite(p.adjusted);
+  [time,r.venue+' '+r.race+'R',p.choice+' '+(hh?.name||''),p.target==='place2'?'2着内':'3着内',calibrated?pct(p.adjusted):'未確認',pct(p.test_rate)+' / '+(p.test_n||0)+'件',status].forEach(x=>tr.append(E('td',x)));t.append(tr);
+ }w.append(t);return w
 }
 function render(){
- if(!host){let a=document.getElementById('keiba-accuracy-first')||document.getElementById('raceMeta')?.closest('section')||document.querySelector('section');if(!a)return;host=E('section');host.id='keiba-place-extraction';a.after(host)}
- const rows=races.filter(r=>valid(r,Date.now())).sort((a,b)=>Date.parse(a.model_compare.start)-Date.parse(b.model_compare.start)||a.venue.localeCompare(b.venue));
- const good=rows.filter(r=>verified(r.accuracy_first.picks.place)),ref=rows.filter(r=>!verified(r.accuracy_first.picks.place)&&r.accuracy_first.picks.place.p>=.8);
- const key=JSON.stringify([dayJST(),rows.map(r=>[r.venue,r.race,r.accuracy_first]),error]);if(key===sig)return;sig=key;
- host.replaceChildren(E('h2','複勝の条件抽出'),E('p',dayJST()+' ／ 発走前の保存済み予測 '+rows.length+'R'));
- if(error)host.append(E('p','最新データ取得失敗。前回取得データの表示です。'));
- host.append(E('h3','検証済み A・S（'+good.length+'R）'));
- host.append(good.length?table(good):E('p','現在、条件を満たす検証済みレースはありません。'));
- host.append(E('h3','参考：複勝推定80%以上（'+ref.length+'R）'));
- host.append(ref.length?table(ref):E('p','該当なし'));
- host.append(E('small','参考枠は未検証も含むモデル推定で、実測的中率・保証ではありません。各レース1頭、取消・発走済みは除外。'));
+ if(!host){const a=document.getElementById('raceMeta')?.closest('section')||document.getElementById('keiba-elite-panel')||document.querySelector('section');if(!a)return;host=E('section');host.id='keiba-place-extraction';a.after(host)}
+ const rows=races.filter(r=>valid(r,Date.now())).sort((a,b)=>Date.parse(a.track_calibration.start)-Date.parse(b.track_calibration.start)||a.venue.localeCompare(b.venue));
+ const key=JSON.stringify([dayJST(),rows.map(r=>[r.venue,r.race,r.track_calibration]),error]);if(key===sig)return;sig=key;
+ host.replaceChildren(E('h2','複勝モデル・実測検証'),E('p',dayJST()+' ／ 新モデルの発走前予測 '+rows.length+'R'));
+ if(error)host.append(E('p','データ取得失敗中。'));
+ if(rows.length)host.append(table(rows));else host.append(E('p','新モデル未取得、期限切れ、または発走済み。旧参考予測は表示しません。'));
+ host.append(E('small','旧4モデルの未校正80%以上欄を廃止。複勝2着内・3着内は別々に評価し、公式払戻を確認した過去結果だけ集計。補正未確認は確率を表示しません。比較通過は過去評価であり的中保証ではありません。'));
 }
-async function tick(){if(!busy&&Date.now()-last>30000){busy=true;last=Date.now();try{let x=await fetch('data/races.json?place='+last,{cache:'no-store'});if(!x.ok)throw Error();let data=await x.json();if(!Array.isArray(data))throw Error();races=data;error=''}catch{error='fetch'}finally{busy=false}}render()}
+async function tick(){if(!busy&&Date.now()-last>30000){busy=true;last=Date.now();try{let x=await fetch('data/races.json?place='+last,{cache:'no-store'});if(!x.ok)throw Error();let data=await x.json();if(!Array.isArray(data))throw Error();races=data;error=''}catch{error='fetch';races=[]}finally{busy=false}}render()}
 setInterval(tick,2000);tick();
 })();
 
@@ -1526,7 +1524,7 @@ setInterval(render,1800);setInterval(refresh,60000);render();refresh();
 </script>
 
 <script>
-// KeibaAI accuracy-first v3
+// KeibaAI accuracy-first v4
 (function(){
 'use strict';
 const E=(t,x)=>{let e=document.createElement(t);if(x!==undefined)e.textContent=x;return e};
@@ -1538,7 +1536,7 @@ function table(head,rows){let box=E('div'),t=E('table');box.style.overflowX='aut
 function fresh(x){let a=Date.parse(x?.at),s=Date.parse(x?.start),f=Date.parse(x?.source_at),n=Date.now();return f<=a&&a<=n&&n<s&&n-f<=900000}
 function render(){
  let r;try{r=current()}catch{return}if(!r)return;
- if(!host){let a=document.getElementById('keiba-elite-panel');if(!a)return;host=E('section');host.id='keiba-accuracy-first';a.before(host);
+ if(!host){let a=document.getElementById('keiba-elite-panel');if(!a)return;host=E('section');host.id='keiba-accuracy-first-v4';a.before(host);
  // Preserve original outputs in a collapsed detail area rather than remove them.
  let d=E('details');d.append(E('summary','従来ULTRA・詳細検証を表示'));a.before(d);d.append(a)}
  const e=r.track_calibration;
