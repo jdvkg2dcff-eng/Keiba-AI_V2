@@ -53,7 +53,15 @@ def market(path,day):
             raw=res.read(50_000_001)
         if len(raw)>50_000_000: raise ValueError("odds ZIP too large")
         rows=parse_odds(raw,day)
-        data={"day":day,"attempt":now,"fetched":time.time(),"rows":rows}
+        # KeibaAI all odds capture v1: same authorized download; no extra request
+        try:
+            from keiba_kelly_shadow import parse_all_odds
+            kelly_rows=parse_all_odds(raw,day)
+            place_rows={key:v['place'] for key,v in kelly_rows.items() if 'place' in v}
+        except Exception as exc:
+            print("Kelly odds unavailable:",type(exc).__name__,flush=True)
+            kelly_rows={};place_rows={}
+        data={"day":day,"attempt":now,"fetched":time.time(),"rows":rows,"place_rows":place_rows,"kelly_rows":kelly_rows}
         save(path,data)
         print("AUTO PREVIEW: NAR odds races",len(rows),flush=True)
     except Exception as e:

@@ -347,3 +347,15 @@ process = _keiba_elite_ultra_wrap(process)
 # KeibaAI accuracy first v3 compatible
 from keiba_accuracy_first_v3 import wrap as _wrap_accuracy_first_v3
 process = _wrap_accuracy_first_v3(process)
+
+# KeibaAI verified A/S extraction v1
+from keiba_as_extract import wrap as _wrap_as_extract
+process = _wrap_as_extract(process)
+
+# KeibaAI Kelly virtual audit v1
+from keiba_kelly_shadow import wrap as _wrap_kelly_shadow
+process = _wrap_kelly_shadow(process)
+
+# KeibaAI live value v1
+from keiba_live_value import wrap as _wrap_keiba_live_value
+process = _wrap_keiba_live_value(process)

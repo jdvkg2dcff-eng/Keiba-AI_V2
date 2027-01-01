@@ -1564,4 +1564,124 @@ setInterval(render,2000);setInterval(refresh,60000);refresh();
 })();
 
 </script>
+
+<script>
+// KeibaAI verified A/S extraction v1
+(function(){
+'use strict';
+const K={win:'単勝',place:'複勝',pair:'馬連',wide:'ワイド'}, E=(tag,txt)=>{let e=document.createElement(tag);if(txt!=null)e.textContent=txt;return e};
+const pct=p=>Number.isFinite(p)?(p*100).toFixed(1)+'%':'—';
+const day=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
+const prob=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1;
+let host,stats,last=0,sig='';
+function table(head,rows){let d=E('div'),t=E('table');d.style.overflowX='auto';for(let [i,row] of [head,...rows].entries()){let tr=E('tr');row.forEach(x=>tr.append(E(i?'td':'th',x)));t.append(tr)}d.append(t);return d}
+function live(r,now,g){
+ const e=r.elite,a=Date.parse(e?.at),s=Date.parse(e?.start),f=Date.parse(e?.source_at);
+ if(r.completed||r.date!==day()||e?.research_version!=='elite-ultra-v5'||e.low_coverage||!(f<=a&&a<=now&&now<s&&now-f<=900000)||!Array.isArray(e.active)||!Array.isArray(r.horses))return [];
+ const ids=r.horses.filter(h=>!h.cancelled).map(h=>String(h.no));
+ if(ids.length<5||ids.length!==new Set(ids).size||ids.slice().sort().join(',')!==e.active.slice().sort().join(','))return [];
+ let lim=g==='S'?.8:.7;
+ return Object.entries(e.picks||{}).filter(([k,p])=>{
+  let ns=String(p.choice).split('-'),n=k==='win'||k==='place'?1:2;
+  return Object.hasOwn(K,k)&&p.grade===g&&prob(p.p)&&p.p>=lim&&prob(p.lower)&&p.lower>=lim&&prob(p.rate)&&p.rate>=p.lower&&Number.isInteger(p.n)&&p.n>=40&&Number.isInteger(p.days)&&p.days>=5&&p.days<=p.n&&!p.limited&&!p.context?.weak&&ns.length===n&&new Set(ns).size===n&&ns.every(x=>ids.includes(x))
+ }).map(([k,p])=>({k,p,r,s}))
+}
+function render(){
+ let all;try{all=races}catch{return}if(!Array.isArray(all))return;
+ if(!host){let a=document.getElementById('keiba-market-priority')||document.getElementById('raceMeta')?.closest('section')||document.querySelector('section');if(!a)return;host=E('section');host.id='keiba-as-extract-separated';a.before(host)}
+ let now=Date.now(),groups=['S','A'].map(g=>[g,all.flatMap(r=>live(r,now,g)).sort((a,b)=>a.s-b.s||b.p.p-a.p.p)]);
+ let key=JSON.stringify([day(),groups.map(([g,rows])=>[g,rows.map(x=>[x.r.venue,x.r.race,x.s,x.k,x.p])]),stats]);if(key===sig)return;sig=key;
+ host.replaceChildren(E('h2','検証済み信頼度 S・A｜別々に抽出'),E('small','ELITE ULTRAの既存認定だけを表示。主予測V2の未認定値・暫定ランクは混ぜません。'));
+ for(const [g,rows] of groups){
+ let box=E('div');box.style.cssText='padding:12px;border:1px solid #45596c;border-radius:10px;margin:12px 0';
+ box.append(E('h3','信頼度 '+g+'｜発走前 '+rows.length+'点'));
+ if(rows.length)box.append(table(['発走・レース','券種','対象','推定確率','過去実測'],rows.map(({r,k,p,s})=>[new Date(s).toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit'})+' '+r.venue+' '+r.race+'R',K[k],p.choice,pct(p.p),pct(p.rate)+' / '+p.n+'点'])));
+ else box.append(E('p','該当なし（未検証・古いデータは除外）'));
+ if(stats?.all?.[g]&&stats?.today?.[g]){
+ const rate=x=>x.n?x.hit+'/'+x.n+' ('+pct(x.hit/x.n)+')':'未照合';
+ box.append(E('h4','実測的中率'),table(['券種','本日','累計','本日未照合'],Object.keys(K).map(k=>[K[k],stats.date===day()?rate(stats.today[g][k]):'更新待ち',rate(stats.all[g][k]),stats.date===day()?stats.today[g][k].saved-stats.today[g][k].n:'—'])));
+ }else box.append(E('p','実績データ更新待ち'));
+ host.append(box)
+ }
+ host.append(E('small','最多確率1点／券種／レースの最終保存記録。複勝は公式払戻確認分のみ。的中率は過去実績です。'));
+}
+async function tick(){if(Date.now()-last>=30000){last=Date.now();try{let res=await fetch('data/stats.json',{cache:'no-store'});if(res.ok)stats=(await res.json()).as_extract}catch{}}render()}
+tick();setInterval(tick,3000);
+})();
+
+</script>
+
+<script>
+// KeibaAI Kelly virtual audit v3
+(function(){
+'use strict';
+const E=(tag,t)=>{let e=document.createElement(tag);if(t!=null)e.textContent=t;return e};
+const pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'—';
+const kinds=[['win','単勝'],['place','複勝'],['pair','馬連'],['exacta','馬単'],['wide','ワイド'],['trio','三連複'],['trifecta','三連単']];
+let host,last=0;
+function render(s){
+ if(!host){let a=document.getElementById('keiba-as-extract-separated')||document.getElementById('keiba-elite-panel')||document.querySelector('section');if(!a)return;host=E('section');host.id='keiba-kelly-audit';a.after(host)}
+ host.replaceChildren(E('h2','ケリー基準｜7券種の仮想検証'),E('small','発走前オッズと公式払戻で比較。複勝・ワイドは下限。全券種・ランク別の仮想資産であり合算しません。'));
+ if(!s?.by_kind){host.append(E('p','検証データ更新待ち'));return}
+ for(const [kind,label] of kinds){
+  let box=E('details');box.open=kind==='win'||kind==='place';box.append(E('summary',label));
+  if(['exacta','trio','trifecta'].includes(kind))box.append(E('small','独立着順モデル・実測で認定。既存ELITEの信頼度を流用しません。'));
+  for(let g of ['S','A']){
+   let q=s.by_kind[kind]?.[g];if(!q)continue;
+   box.append(E('h4','信頼度 '+g),E('p','保存 '+q.saved+'点 ／ 照合 '+q.settled+'点 ／ 的中 '+q.hits+'点（'+pct(q.settled?q.hits/q.settled:null)+'）'),E('p','仮想指数：'+(q.simulated?q.balance_index.toFixed(2):'未検証')+' ／ 仮想回収率：'+pct(q.roi)+' ／ 日末最大下落：'+pct(q.drawdown_day_end)),E('small','仮想適用 '+q.simulated+'点・対象外/未確定 '+q.excluded+'/'+q.pending+'点・未集計日 '+q.skipped_days+'日'));
+  }
+  let w=s.by_kind[kind]?.WAIT;if(w)box.append(E('p','検証待ち（参考） '+w.saved+'点保存 / '+w.settled+'点照合 / '+w.hits+'点的中。仮想運用対象外。'));
+  host.append(box)
+ }
+ host.append(E('small','固定研究条件：各仮想資産を初期100、1/4ケリー・1点上限1%・日上限5%で検証。未確定日を除いた参考値。実購入なし。'));
+}
+async function tick(){if(Date.now()-last<30000)return;last=Date.now();try{let r=await fetch('data/stats.json',{cache:'no-store'});if(r.ok)render((await r.json()).kelly_shadow)}catch{}}tick();setInterval(tick,3000);
+})();
+
+</script>
+
+<script>
+// KeibaAI live value v1
+(function(){
+'use strict';
+const kinds=[['win','単勝'],['place','複勝'],['pair','馬連'],['exacta','馬単'],['wide','ワイド'],['trio','三連複'],['trifecta','三連単']];
+const E=(tag,t)=>{let e=document.createElement(tag);if(t!=null)e.textContent=t;return e};
+const pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'—';
+const edge=x=>Number.isFinite(x)?(x>=0?'+':'')+pct(x):'—';
+const fresh=x=>{let n=Date.now(),a=Date.parse(x?.source_at),o=Date.parse(x?.odds_at),s=Date.parse(x?.start);return a<=n&&o<=n&&n-a<=900000&&n-o<=900000&&s-n>=180000};
+let host,sig='',stats=null,selected='trifecta';
+function table(headers,rows){let t=E('table'),tr=E('tr');headers.forEach(x=>tr.append(E('th',x)));t.append(tr);rows.forEach(row=>{let tr=E('tr');row.forEach(x=>tr.append(E('td',x)));t.append(tr)});let d=E('div');d.style.overflowX='auto';d.append(t);return d}
+function render(){
+ let r,all;try{r=current();all=races}catch{return}if(!r||!Array.isArray(all))return;
+ if(!host){let a=document.getElementById('keiba-elite-panel')||document.getElementById('raceMeta')?.closest('section');if(!a)return;host=E('section');host.id='keiba-live-value';a.after(host)}
+ let day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ let live=all.filter(x=>x.date===day&&!x.completed&&fresh(x.live_value)),v=r.live_value;
+ let stamp=JSON.stringify([r.date,r.venue,r.race,r.completed,v?.at,selected,Math.floor(Date.now()/10000),live.map(x=>[x.venue,x.race,x.live_value.at]),stats]);if(stamp===sig)return;sig=stamp;
+ host.replaceChildren(E('h2','本番予想｜期待値・ケリー検証'),E('small','発走前の推定確率×オッズ−1。複勝・ワイドは下限。推定値であり実測収益ではありません。三連単・三連複・馬単は着順の別モデル（PL近似）。'));
+ host.append(E('h3',r.venue+' '+r.race+'R'));
+ if(!live.includes(r)&&(!v||r.completed||r.date!==day||!fresh(v)))host.append(E('p','発走前の新しい予想・オッズを取得待ち（期限切れ・欠損・対象外は非表示）'));
+ else{
+  host.append(E('small','オッズ取得 '+new Date(v.odds_at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})));
+  for(const [kind,label] of kinds){
+   const a=v.kinds?.[kind];if(!a)continue;
+   const d=E('details');d.open=kind===selected;d.append(E('summary',label+'｜'+a.positive_count+'点（'+a.available+'/'+a.total+'照合）'));
+   if(!a.complete)d.append(E('small','一部欠損：参考のみ、順位は取得できた組み合わせ内。'));
+   if(a.rows.length)d.append(table(['組合せ','推定確率','オッズ下限','推定期待値差','検証状態','保守期待値差','ケリー指標'],a.rows.map(x=>[x.choice,pct(x.p_raw),String(x.odds),edge(x.edge),x.validation,edge(x.conservative_edge),pct(x.kelly_indicator)])));
+   else d.append(E('p','正の推定期待値なし、または情報不足'));
+   host.append(d)
+  }
+ }
+ host.append(E('h3','全場・券種別の推定期待値比較'));
+ let sel=E('select');for(const [k,l] of kinds){let opt=E('option',l);opt.value=k;sel.append(opt)}sel.value=selected;sel.onchange=()=>{selected=sel.value;sig='';render()};host.append(sel);
+ let rows=live.flatMap(x=>{let a=x.live_value.kinds?.[selected];return a?.complete&&a.rows[0]?[{r:x,p:a.rows[0]}]:[]}).sort((a,b)=>b.p.edge-a.p.edge);
+ if(rows.length)host.append(table(['レース','組合せ','推定確率','推定期待値差','検証状態','保守期待値差'],rows.map(({r,p})=>[r.venue+' '+r.race+'R',p.choice,pct(p.p_raw),edge(p.edge),p.validation,edge(p.conservative_edge)])));
+ else host.append(E('p','該当なし（全組合せ照合済み・正の推定期待値のみ）'));
+ if(stats?.today){host.append(E('h3','期待値抽出の実測（日別・仮想均等）'),table(['券種','保存','照合','的中率','仮想回収率'],kinds.map(([k,l])=>{let v=stats.today[k];return[l,v.saved,v.settled,pct(v.hit_rate),pct(v.return_rate)]})))}
+ host.append(E('small','ケリー指標は独立検証100件・10日以上の条件別下限がある順位1のみ。実際の購入や資金配分は行いません。オッズ変動・確率誤差で損失が生じます。'));
+}
+async function refresh(){try{let res=await fetch('data/stats.json',{cache:'no-store'});if(res.ok){stats=(await res.json()).live_value;sig='';render()}}catch{}}
+render();refresh();setInterval(render,2000);setInterval(refresh,60000);
+})();
+
+</script>
 </html>

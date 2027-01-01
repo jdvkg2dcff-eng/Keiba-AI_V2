@@ -263,5 +263,76 @@ def format_report(*args, **kwargs):
         return out+'\n'+'\n'.join(lines)
     except Exception:return out
 
+# KeibaAI verified A/S report v1
+_as_original_collect = collect
+def collect(state,races,day):
+    out=_as_original_collect(state,races,day)
+    try:
+        from keiba_as_extract import summarize
+        out['as_extract']=summarize(state,day)
+    except Exception:pass
+    return out
+_as_original_report = format_report
+def format_report(*args,**kwargs):
+    out=_as_original_report(*args,**kwargs)
+    r=args[0] if args else kwargs.get('r',{})
+    q=r.get('as_extract',{})
+    if not q:return out
+    lines=[]
+    for g in ('S','A'):
+        lines.append('■ 検証済み信頼度 '+g+'（ELITE ULTRA）')
+        for k,lab in [('win','単勝'),('place','複勝'),('pair','馬連'),('wide','ワイド')]:
+            x=q['today'][g][k];a=q['all'][g][k]
+            fmt=lambda z: str(z['hit'])+'/'+str(z['n'])+'点 '+format(z['hit']/z['n']*100,'.1f')+'%' if z['n'] else '未照合'
+            lines.append(lab+' 本日 '+fmt(x)+' / 累計 '+fmt(a)+' / 本日未照合 '+str(x['saved']-x['n']))
+    # Put the new section near the beginning, before the existing notification truncation.
+    return '\n'.join(out.splitlines()[:1]+lines+out.splitlines()[1:])
+
+# KeibaAI Kelly virtual report v3
+_kelly_old_collect = collect
+def collect(state,races,day):
+    out=_kelly_old_collect(state,races,day)
+    try:
+        from keiba_kelly_shadow import summarize
+        out['kelly_shadow']=summarize(state,day)
+    except Exception:pass
+    return out
+_kelly_old_format = format_report
+def format_report(*args,**kwargs):
+    out=_kelly_old_format(*args,**kwargs)
+    r=args[0] if args else kwargs.get('r',{})
+    groups=r.get('kelly_shadow',{}).get('by_kind',{})
+    if not groups:return out
+    lines=['■ ケリー仮想累計（的中/照合）']
+    for kind,label in [('win','単勝'),('place','複勝'),('pair','馬連'),('exacta','馬単'),('wide','ワイド'),('trio','三連複'),('trifecta','三連単')]:
+        parts=[]
+        for g in ('S','A'):
+            q=groups[kind][g]
+            v=f"指数{q['balance_index']:.1f}" if q['simulated'] else '未検証'
+            parts.append(f"{g} {q['hits']}/{q['settled']} {v}")
+        lines.append(label+'：'+' / '.join(parts))
+    return '\n'.join(out.splitlines()[:1]+lines+out.splitlines()[1:])
+
+# KeibaAI live value daily report v1
+_live_value_collect=collect
+def collect(state,races,day):
+    out=_live_value_collect(state,races,day)
+    try:
+        from keiba_live_value import summarize,ROOT
+        out['live_value']=summarize(state,state.get(ROOT,{}),day)
+    except Exception:pass
+    return out
+_live_value_format=format_report
+def format_report(*args,**kwargs):
+    out=_live_value_format(*args,**kwargs)
+    r=args[0] if args else kwargs.get('r',{})
+    groups=r.get('live_value',{}).get('today')
+    if not groups:return out
+    lines=['■ 期待値抽出（発走前の初回1位・仮想均等）']
+    for kind,label in [('win','単勝'),('place','複勝'),('pair','馬連'),('exacta','馬単'),('wide','ワイド'),('trio','三連複'),('trifecta','三連単')]:
+        q=groups[kind];rate=f"{q['return_rate']:.1%}" if q['settled'] else '未照合'
+        lines.append(f"{label}：{q['hits']}/{q['settled']}点 仮想回収 {rate}（保存{q['saved']}）")
+    return '\n'.join(out.splitlines()[:1]+lines+out.splitlines()[1:])
+
 if __name__=="__main__":
     main()
