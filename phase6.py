@@ -368,6 +368,10 @@ process = _wrap_extended_research(process)
 from keiba_motion_model import wrap as _wrap_observed_motion
 process = _wrap_observed_motion(process)
 
+# KeibaAI master accuracy v1
+from keiba_master_accuracy import wrap as _wrap_master_accuracy
+process = _wrap_master_accuracy(process)
+
 # KeibaAI JSON output boundary v1
 from keiba_json_output import wrap as _wrap_json_output
 process = _wrap_json_output(process)

@@ -362,5 +362,27 @@ def format_report(*args,**kwargs):
     line=f"■ 実績学習型展開（参考・単勝）保存{a['saved']}R／照合{a['settled']}R：新{a['candidate_hit']}／現行{a['baseline_hit']} 的中"
     return '\n'.join(out.splitlines()[:1]+[line]+out.splitlines()[1:])
 
+
+# KeibaAI master daily report v1
+_master_original_collect=collect
+def collect(state,races,day):
+    result=_master_original_collect(state,races,day)
+    try:
+        from keiba_master_accuracy import evaluate
+        from datetime import date,timedelta
+        _,_,a=evaluate(state.get('master_accuracy_v1',{}).get('records',{}),state,(date.fromisoformat(day)+timedelta(days=1)).isoformat())
+        result['master_accuracy']=a
+    except Exception as exc:print('Master daily report fallback:',type(exc).__name__)
+    return result
+_master_original_format=format_report
+def format_report(result):
+    s=_master_original_format(result);a=result.get('master_accuracy',{}).get('grades',{})
+    if a:
+        s+='\n■ 精度特化モデル・A/S累計（発走前保存のみ）'
+        for k,label in [('win','単勝'),('place','複勝'),('pair','馬連'),('exacta','馬単'),('wide','ワイド'),('trio','三連複'),('trifecta','三連単')]:
+            if k in a:
+                s+='\n'+label+' '+ ' / '.join(g+' '+str(a[k][g]['n'])+'R '+(f"{a[k][g]['rate']:.1%}" if a[k][g]['rate'] is not None else '未照合') for g in ('A','S'))
+    return s
+
 if __name__=="__main__":
     main()
