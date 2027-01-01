@@ -1691,6 +1691,17 @@ function render(){
  let stamp=JSON.stringify([r.date,r.venue,r.race,r.completed,v?.at,selected,Math.floor(Date.now()/10000),live.map(x=>[x.venue,x.race,x.live_value.at]),stats]);if(stamp===sig)return;sig=stamp;
  host.replaceChildren(E('h2','本番予想｜期待値・ケリー検証'),E('small','発走前の推定確率×オッズ−1。複勝・ワイドは下限。推定値であり実測収益ではありません。三連単・三連複・馬単は着順の別モデル（PL近似）。'));
  host.append(E('h3',r.venue+' '+r.race+'R'));
+ const official=r.official_odds_status;
+ if(!r.completed&&r.date===day){
+  const age=Date.now()-Date.parse(official?.fetched_at);
+  if(official&&age>=0&&age<=900000){
+   const d=E('details');d.open=true;
+   d.append(E('summary','公式オッズ自動取得｜'+((age>360000||official.condition==='cached')?'前回取得分・再取得待ち':'取得済み')));
+   d.append(E('small','取得時刻 '+new Date(official.fetched_at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+'（配信元更新時刻ではありません）'));
+   d.append(table(['券種','取得組合せ数'],kinds.map(([k,l])=>[l,String(official.counts?.[k]??0)])));
+   host.append(d);
+  }else host.append(E('p','公式オッズ：新しいデータ取得待ち'));
+ }
  if(!live.includes(r)&&(!v||r.completed||r.date!==day||!fresh(v)))host.append(E('p','発走前の新しい予想・オッズを取得待ち（期限切れ・欠損・対象外は非表示）'));
  else{
   host.append(E('small','オッズ取得 '+new Date(v.odds_at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})));

@@ -137,8 +137,17 @@ def main():
             history.append(read(path.read_bytes())); print('History loaded',stamp,flush=True); month=(month-timedelta(days=1)).replace(day=1)
     data=build(current,history+[current],now)
     if not data: raise ValueError('No races; existing output preserved')
+    from auto_preview import prefetch_official_odds, official_odds_status
+    # Refresh the existing shared cache BEFORE the production forecast.
+    if not a.daily_zip:
+        prefetch_official_odds(data,a.state,datetime.now(TZ))
     from phase6 import process
     summary=process(data,current,history+[current],now,raw_daily,a.history_dir,a.state)
+    try:
+        summary['official_odds']=official_odds_status(data,a.state,datetime.now(TZ))
+        print('OFFICIAL ODDS:',json.dumps(summary['official_odds'],ensure_ascii=False),flush=True)
+    except Exception as exc:
+        print('OFFICIAL ODDS status warning:',type(exc).__name__,flush=True)
     path=Path(a.out);  path.parent.mkdir(parents=True,exist_ok=True); temp=path.with_suffix('.tmp'); temp.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding='utf-8'); temp.replace(path)
     path.with_name('stats.json').write_text(json.dumps(summary,ensure_ascii=False,allow_nan=False),encoding='utf-8')
     print(len(data),'races;',sum(len(g['horses']) for g in data),'runners;',sum(bool(h['ratings']) for g in data for h in g['horses']),'with ratings')

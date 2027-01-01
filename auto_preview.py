@@ -1,5 +1,5 @@
 """Pre-race forecast presentation; official odds are used only for classifying outsiders."""
-import csv, io, json, math, re, time, zipfile, urllib.request
+import csv, io, json, math, os, re, time, zipfile, urllib.request
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict
@@ -40,7 +40,12 @@ def parse_odds(raw,day):
 
 def market(path,day):
     # Cache the attempt as well as successes, and never fetch more often than every 2 min per cache.
+    if os.getenv("NAR_USE_AUTHORIZED")!="yes":
+        return {}
+    path=Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
     data=load(path,{})
+    if not isinstance(data,dict): data={}
     now=time.time()
     if now-float(data.get("attempt",0))<125:
         return data if data.get("day")==day and now-float(data.get("fetched",0))<=900 else {}
@@ -53,6 +58,7 @@ def market(path,day):
             raw=res.read(50_000_001)
         if len(raw)>50_000_000: raise ValueError("odds ZIP too large")
         rows=parse_odds(raw,day)
+        if not rows: raise ValueError("no current-date win odds")
         # KeibaAI all odds capture v1: same authorized download; no extra request
         try:
             from keiba_kelly_shadow import parse_all_odds
@@ -67,6 +73,61 @@ def market(path,day):
     except Exception as e:
         print("AUTO PREVIEW: odds unavailable",type(e).__name__,flush=True)
     return data if data.get("day")==day and time.time()-float(data.get("fetched",0))<=900 else {}
+
+ODDS_KINDS=("win","place","pair","exacta","wide","trio","trifecta")
+
+def upcoming(r, now):
+    if r.get("completed") or r.get("date")!=now.astimezone(JST).date().isoformat(): return False
+    try:
+        t=str(r["time"]).replace(":","").zfill(4)
+        if len(t)!=4 or not t.isdigit(): return False
+        start=datetime.fromisoformat(r["date"]+"T"+t[:2]+":"+t[2:]).replace(tzinfo=JST)
+        return now<start
+    except (ValueError, KeyError, TypeError): return False
+
+def prefetch_official_odds(races,state_path,now):
+    if os.getenv("NAR_USE_AUTHORIZED")!="yes": return
+    if not any(upcoming(r,now) for r in races): return
+    try:
+        market(Path(state_path).parent/"preview-odds-cache.json",now.astimezone(JST).date().isoformat())
+    except Exception as exc:
+        print("OFFICIAL ODDS prefetch unavailable:",type(exc).__name__,flush=True)
+
+def official_odds_status(races,state_path,now):
+    # This reports retrieval time, not the source's production timestamp.
+    day=now.astimezone(JST).date().isoformat()
+    pending=[r for r in races if upcoming(r,now)]
+    cache=load(Path(state_path).parent/"preview-odds-cache.json",{})
+    status={"day":day,"pending_races":len(pending),"fetched_at":None,
+            "condition":"no_upcoming" if not pending else "unavailable",
+            "by_kind":{k:{"races":0,"combinations":0} for k in ODDS_KINDS}}
+    if not pending or os.getenv("NAR_USE_AUTHORIZED")!="yes" or cache.get("day")!=day: return status
+    try:
+        fetched=float(cache["fetched"])
+        age=now.timestamp()-fetched
+        if not 0<=age<=900: return status
+        status["fetched_at"]=datetime.fromtimestamp(fetched,JST).isoformat()
+        status["condition"]="cached" if age>360 or float(cache.get("attempt",0))>fetched else "retrieved"
+        for r in pending:
+            key=f"{r['date']}|{r['venue']}|{r['race']}"
+            active={str(h["no"]) for h in r["horses"] if not h.get("cancelled")}
+            maps=cache.get("kelly_rows",{}).get(key,{})
+            counts={}
+            for kind in ODDS_KINDS:
+                values=maps.get(kind,{})
+                if kind=="win":
+                    values={n:(v,v) for n,v in cache.get("rows",{}).get(key,{}).items() if isinstance(v,(int,float))}
+                count=sum(1 for c,v in values.items() if set(c.split("-"))<=active
+                          and isinstance(v,(tuple,list)) and len(v)==2
+                          and all(isinstance(x,(int,float)) and math.isfinite(x) for x in v)
+                          and 1<=v[0]<=v[1])
+                counts[kind]=count
+                status["by_kind"][kind]["races"]+=bool(count)
+                status["by_kind"][kind]["combinations"]+=count
+            r["official_odds_status"]={"fetched_at":status["fetched_at"],"condition":status["condition"],"counts":counts}
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+        print("OFFICIAL ODDS status unavailable:",type(exc).__name__,flush=True)
+    return status
 
 def valid(p):
     return isinstance(p,(float,int)) and not isinstance(p,bool) and math.isfinite(p) and 0<=p<=1
