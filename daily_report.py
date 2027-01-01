@@ -334,5 +334,20 @@ def format_report(*args,**kwargs):
         lines.append(f"{label}：{q['hits']}/{q['settled']}点 仮想回収 {rate}（保存{q['saved']}）")
     return '\n'.join(out.splitlines()[:1]+lines+out.splitlines()[1:])
 
+# KeibaAI extended research daily report v1
+_extended_collect=collect
+def collect(state,races,day):
+    out=_extended_collect(state,races,day)
+    root=state.get('extended_research_v1',{});data=[r for k,r in root.get('records',{}).items() if k[:10]==day]
+    checked=[r for r in data if r.get('result')]
+    out['extended_research']={'saved':len(data),'settled':len(checked),'candidate_hit':sum(r['candidate'] in r['result']['win'] for r in checked),'baseline_hit':sum(r['baseline'] in r['result']['win'] for r in checked)}
+    return out
+_extended_format=format_report
+def format_report(*args,**kwargs):
+    out=_extended_format(*args,**kwargs);r=args[0] if args else kwargs.get('r',{});a=r.get('extended_research')
+    if not a:return out
+    line=f"■ 展開参考モデル（単勝・同一レース）保存{a['saved']}R／照合{a['settled']}R：参考{a['candidate_hit']}／現行{a['baseline_hit']} 的中（未採用）"
+    return '\n'.join(out.splitlines()[:1]+[line]+out.splitlines()[1:])
+
 if __name__=="__main__":
     main()

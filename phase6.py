@@ -359,3 +359,7 @@ process = _wrap_kelly_shadow(process)
 # KeibaAI live value v1
 from keiba_live_value import wrap as _wrap_keiba_live_value
 process = _wrap_keiba_live_value(process)
+
+# KeibaAI extended research v1
+from keiba_extended_research import wrap as _wrap_extended_research
+process = _wrap_extended_research(process)

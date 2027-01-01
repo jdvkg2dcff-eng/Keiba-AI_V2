@@ -1647,6 +1647,7 @@ async function tick(){if(Date.now()-last<30000)return;last=Date.now();try{let r=
 const kinds=[['win','単勝'],['place','複勝'],['pair','馬連'],['exacta','馬単'],['wide','ワイド'],['trio','三連複'],['trifecta','三連単']];
 const E=(tag,t)=>{let e=document.createElement(tag);if(t!=null)e.textContent=t;return e};
 const pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'—';
+const hist=x=>{let a=x.archive_reference;return a?((a.venue==='*'?'全場':a.venue)+'・'+a.scope+' / '+a.n+'R・'+a.days+'日 / 実測'+pct(a.rate)):'履歴不足'};
 const edge=x=>Number.isFinite(x)?(x>=0?'+':'')+pct(x):'—';
 const fresh=x=>{let n=Date.now(),a=Date.parse(x?.source_at),o=Date.parse(x?.odds_at),s=Date.parse(x?.start);return a<=n&&o<=n&&n-a<=900000&&n-o<=900000&&s-n>=180000};
 let host,sig='',stats=null,selected='trifecta';
@@ -1666,7 +1667,7 @@ function render(){
    const a=v.kinds?.[kind];if(!a)continue;
    const d=E('details');d.open=kind===selected;d.append(E('summary',label+'｜'+a.positive_count+'点（'+a.available+'/'+a.total+'照合）'));
    if(!a.complete)d.append(E('small','一部欠損：参考のみ、順位は取得できた組み合わせ内。'));
-   if(a.rows.length)d.append(table(['組合せ','推定確率','オッズ下限','推定期待値差','検証状態','保守期待値差','ケリー指標'],a.rows.map(x=>[x.choice,pct(x.p_raw),String(x.odds),edge(x.edge),x.validation,edge(x.conservative_edge),pct(x.kelly_indicator)])));
+   if(a.rows.length)d.append(table(['組合せ','推定確率','オッズ下限','推定期待値差','過去照合','過去補正参考','補正期待値差','検証状態','保守期待値差','ケリー指標'],a.rows.map(x=>[x.choice,pct(x.p_raw),String(x.odds),edge(x.edge),hist(x),pct(x.archive_reference?.adjusted),edge(x.archive_reference?.reference_edge),x.validation,edge(x.conservative_edge),pct(x.kelly_indicator)])));
    else d.append(E('p','正の推定期待値なし、または情報不足'));
    host.append(d)
   }
@@ -1674,14 +1675,47 @@ function render(){
  host.append(E('h3','全場・券種別の推定期待値比較'));
  let sel=E('select');for(const [k,l] of kinds){let opt=E('option',l);opt.value=k;sel.append(opt)}sel.value=selected;sel.onchange=()=>{selected=sel.value;sig='';render()};host.append(sel);
  let rows=live.flatMap(x=>{let a=x.live_value.kinds?.[selected];return a?.complete&&a.rows[0]?[{r:x,p:a.rows[0]}]:[]}).sort((a,b)=>b.p.edge-a.p.edge);
- if(rows.length)host.append(table(['レース','組合せ','推定確率','推定期待値差','検証状態','保守期待値差'],rows.map(({r,p})=>[r.venue+' '+r.race+'R',p.choice,pct(p.p_raw),edge(p.edge),p.validation,edge(p.conservative_edge)])));
+ if(rows.length)host.append(table(['レース','組合せ','推定確率','推定期待値差','過去照合','過去補正参考','補正期待値差','検証状態','保守期待値差'],rows.map(({r,p})=>[r.venue+' '+r.race+'R',p.choice,pct(p.p_raw),edge(p.edge),hist(p),pct(p.archive_reference?.adjusted),edge(p.archive_reference?.reference_edge),p.validation,edge(p.conservative_edge)])));
  else host.append(E('p','該当なし（全組合せ照合済み・正の推定期待値のみ）'));
  if(stats?.today){host.append(E('h3','期待値抽出の実測（日別・仮想均等）'),table(['券種','保存','照合','的中率','仮想回収率'],kinds.map(([k,l])=>{let v=stats.today[k];return[l,v.saved,v.settled,pct(v.hit_rate),pct(v.return_rate)]})))}
+ if(stats?.archive_evidence){let a=stats.archive_evidence;host.append(E('h3','過去の発走前予測の再利用'),E('p','照合済み '+a.eligible_races+'R・'+a.days+'日（同バージョン・結果確定・出走馬一致）'),table(['券種','利用可能レース'],kinds.map(([k,l])=>[l,a.by_kind[k]])))}
+ host.append(E('small','過去補正参考は同モデル・確率帯で20R・3日以上。最多確率1点は現在も最多確率の候補の場合のみ。期待値最大の検証とは別で、参考補正でケリーの採用条件を緩和しません。'));
  host.append(E('small','ケリー指標は独立検証100件・10日以上の条件別下限がある順位1のみ。実際の購入や資金配分は行いません。オッズ変動・確率誤差で損失が生じます。'));
 }
 async function refresh(){try{let res=await fetch('data/stats.json',{cache:'no-store'});if(res.ok){stats=(await res.json()).live_value;sig='';render()}}catch{}}
 render();refresh();setInterval(render,2000);setInterval(refresh,60000);
 })();
+
+</script>
+
+<script>
+// KeibaAI extended research v1
+(function(){'use strict';
+const E=(t,s)=>{let e=document.createElement(t);if(s!=null)e.textContent=s;return e},pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'未取得';
+const ratio=x=>x?`${pct(x.top3)} (${x.n}件)`:'未取得';
+const labels=['スタート','1C相当','3C相当','4C相当','ゴール'];let host,sig='',stats=null,going='',pace=0,bias=0,last='';
+function table(head,rows){let d=E('div'),t=E('table');d.style.overflowX='auto';for(let a of [head,...rows]){let tr=E('tr');for(let s of a)tr.append(E(a===head?'th':'td',String(s??'未取得')));t.append(tr)}d.append(t);return d}
+function select(options,val,cb){let s=E('select');for(let [v,l] of options){let o=E('option',l);o.value=v;s.append(o)}s.value=val;s.onchange=()=>{cb(s.value);sig='';render()};return s}
+function render(){let r;try{r=current()}catch{return}if(!r)return;
+if(!host){let a=document.getElementById('keiba-elite-panel')||document.getElementById('raceMeta')?.closest('section');if(!a)return;host=E('section');host.id='keiba-extended-research';a.after(host)}
+let z=r.extended_research,k=[r.date,r.venue,r.race].join('|');if(last!==k){last=k;going=z?.going||'良';if(!['良','稍重','重','不良'].includes(going))going='良';pace=0;bias=0}
+let fresh=z&&!r.completed&&Date.now()<Date.parse(z.start)&&Date.now()-Date.parse(z.at)<=900000&&Date.now()>=Date.parse(z.at)&&JSON.stringify(z.active.slice().sort())===JSON.stringify(r.horses.filter(h=>!h.cancelled).map(h=>String(h.no)).sort());
+let sk=JSON.stringify([k,z?.at,fresh,going,pace,bias,stats?.policy?.cut,stats?.history_races]);if(sk===sig)return;sig=sk;host.replaceChildren(E('h2','過去好走条件・展開感度分析'),E('small','研究用の独立評価。元の予想・A/S・期待値は変更しません。未検証の見込みであり、実測的中率ではありません。'));
+if(stats?.prospective?.n)host.append(E('p',`同一発走前記録の比較 ${stats.prospective.n}R：参考モデル ${pct(stats.prospective.hit/stats.prospective.n)} ／現行 ${pct(stats.prospective.baseline_hit/stats.prospective.n)}`));
+if(stats?.policy)host.append(E('p',`過去データ ${stats.history_races}R / 条件比較 学習${stats.policy.train_races}R・後半検証${stats.policy.test_races}R`));
+if(!fresh){host.append(E('p','発走前の追加分析を取得待ち'));return}
+let name=n=>{let h=r.horses.find(x=>String(x.no)===n);return n+' '+(h?.name||'')};
+host.append(E('h3','60条件の展開比較（発生確率は未推定）'),select(['良','稍重','重','不良'].map(x=>[x,x]),going,v=>going=v),select([[-1,'スロー'],[0,'ミドル'],[1,'ハイ']],pace,v=>pace=Number(v)),select([[-2,'後ろがかなり有利'],[-1,'後ろがやや有利'],[0,'中立'],[1,'前がやや有利'],[2,'前がかなり有利']],bias,v=>bias=Number(v)));
+let td=z.today_early_position;if(td)host.append(E('small',`当日同場・同馬場の確定済み ${td.races}R ／ 上位3頭の序盤位置指標 ${td.mean==null?'未取得':td.mean.toFixed(2)}（+は前方、因果的な馬場補正ではない）`));
+let q=z.scenarios.find(x=>x.going===going&&x.pace===pace&&x.bias===bias);if(q)host.append(table(['馬','1着','2着内','3着内'],z.active.map((n,i)=>[name(n),pct(q.win[i]),pct(q.top2[i]),pct(q.top3[i])])));
+host.append(E('h3','役割別の印（研究参考）'),table(['印','馬','理由'],z.marks.map(x=>[x.mark,name(x.no),x.reason])));
+let c=z.active.flatMap(n=>(z.conditions[n]||[]).map(x=>[name(n),x.condition,x.labels.join(' / '),x.test.races,x.test.n,pct(x.test.rates[0]),pct(x.test.rates[1]),pct(x.test.rates[2])]));host.append(E('h3','過去好走条件'),c.length?table(['馬','条件','資格','検証R','頭数','1着','2着内','3着内'],c):E('p','独立条件の検証基準を満たす馬なし'));
+let d=E('details');d.append(E('summary','追加の実データ・取得状況'),table(['馬','父系 同距離馬場3着内','回り3着内','芝ダート3着内','上がり3F相対差','近走上昇','前走と競馬場変更','騎手変更'],z.active.map(n=>{let a=z.details[n];return[name(n),ratio(a.sire),ratio(a.direction),ratio(a.surface),a.sectional?`${a.sectional.late3f_relative_seconds.toFixed(2)}秒 (${a.sectional.n}走)`:'未取得',a.growth==null?'未取得':a.growth.toFixed(2),a.venue_change==null?'未取得':a.venue_change?'あり':'なし',a.jockey_change==null?'未取得':a.jockey_change?'あり':'なし']})),E('small','出典：発走前の公式出馬表および発走日前の公式結果。輸送負担・調教・厩舎コメント・正確なコース形状は未取得。父系等は標本数付きの参考値。'));host.append(d);
+let m=z.simulation;if(m)host.append(E('h3',`展開シミュレーション（参考 ${m.trials}回）`),table(['馬',...labels,'追いLv','1着','2着内','3着内'],z.active.map((n,i)=>[name(n),...m.stage_mean_rank.map(a=>a[i].toFixed(1)),m.effort[i],pct(m.win[i]),pct(m.top2[i]),pct(m.top3[i])])),E('small',m.note+' 順位は平均、実際の騎手動作ではありません。'));
+if(m?.joint_diagnostics){let j=m.joint_diagnostics,ls=['単勝','複勝','馬連','馬単','ワイド','三連複','三連単'],d=E('details');d.append(E('summary','同一試行での券種間相関（仮想評価）'),table(['券種',...ls],j.correlation.map((a,i)=>[ls[i],...a.map(v=>v==null?'—':v.toFixed(2))])),E('small','同一試行の最多頻度の組合せの的中相関。資金配分や購入推奨ではありません。'));host.append(d)}
+}
+async function refresh(){try{let a=await fetch('data/stats.json',{cache:'no-store'});if(a.ok){stats=(await a.json()).extended_research;sig='';render()}}catch{}}
+setInterval(()=>{try{render()}catch{}},1800);setInterval(refresh,60000);refresh();render();})();
 
 </script>
 </html>

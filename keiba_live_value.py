@@ -61,7 +61,77 @@ def conservative(p,groups):
     lower=max(0.,min(wilson,rate-z*se))
     return min(p,lower),n,d
 
-def preview(r,cache,now,record,ev):
+def archive_evidence(state,day):
+    """Frozen prior forecasts only. One mean outcome per race/band, not independent tickets."""
+    index=defaultdict(lambda:defaultdict(list))
+    count={'eligible_races':0,'days':0,'by_kind':{j:0 for j in k.KINDS}}
+    days=set()
+    for key,r in state.get('elite_pro_v2',{}).get('records',{}).items():
+        try:
+            d,venue,_=key.split('|')
+            if d>=day or r.get('research_version')!=k.LABEL or r.get('low_coverage') is not False:continue
+            model=r['model']
+            if not isinstance(model,str) or model.startswith('reference_'):continue
+            a,b,s=map(k.stamp,(r['source_at'],r['at'],r['start']))
+            if not a<=b<s or (b-a).total_seconds()>900 or s.astimezone(k.JST).date().isoformat()!=d:continue
+            ids=r['active']
+            if not isinstance(ids,list) or not 5<=len(ids)<=24 or len(set(ids))!=len(ids) or any(str(int(n))!=n or int(n)<=0 for n in ids):continue
+            if set(map(str,state['forecasts'][key]['final_active']))!=set(ids):continue
+            o=state['outcomes'][key]
+            cats={j:{x.split(':',1)[1] for x,v in o.items() if x.startswith(j+':') and type(v) is int and v>0} for j in ('win','pair','wide')}
+            if [len(cats[j]) for j in ('win','pair','wide')]!=[1,1,3]:continue
+            winner=next(iter(cats['win']));two=set(next(iter(cats['pair'])).split('-'));three={n for x in cats['wide'] for n in x.split('-')}
+            if len(two)!=2 or len(three)!=3 or winner not in two or not two<=three<=set(ids) or cats['wide']!={k.ticket('wide',p) for p in combinations(three,2)}:continue
+            second=next(iter(two-{winner}));third=next(iter(three-two))
+            truth={**cats,'place':two if len(ids)<=7 else three,'exacta':{k.ticket('exacta',(winner,second))},'trio':{k.ticket('trio',(winner,second,third))},'trifecta':{k.ticket('trifecta',(winner,second,third))}}
+            if any(set(r['result'][j])!=truth[j] for j in ('win','place','pair','wide')):continue
+            # Old archive retains full win vector; other three marginals are often pruned.
+            maps=probability_maps(r,ids)
+            p=r.get('live_win')
+            if 'win' not in maps and isinstance(p,dict) and set(p)==set(ids) and all(k.prob(v) for v in p.values()) and abs(sum(p.values())-1)<1e-6:maps['win']=p
+            count['eligible_races']+=1;days.add(d)
+            for kind in k.KINDS:
+                if kind=='place':
+                    pay=(r.get('payouts') or {}).get('place',{})
+                    if set(pay)!=truth[kind] or not all(type(v) is int and v>0 for v in pay.values()):continue
+                # Use full historical maps where available; otherwise only the actual stored top pick.
+                m=maps.get(kind)
+                scope='全組合せ' if m else '最多確率1点'
+                if not m:
+                    q=r.get('picks',{}).get(kind,{})
+                    c,p=q.get('choice'),q.get('p')
+                    if not isinstance(c,str) or not k.prob(p) or k.ticket(kind,c.split('-'))!=c or not set(c.split('-'))<=set(ids):continue
+                    m={c:p}
+                agg=defaultdict(lambda:[0,0.,0.])
+                for c,p in m.items():
+                    row=agg[band(p)];row[0]+=1;row[1]+=p;row[2]+=int(c in truth[kind])
+                for b,(n,ps,ys) in agg.items():
+                    index[(venue,kind,model,scope,b)][d].append((ps/n,ys/n))
+                    index[('*',kind,model,scope,b)][d].append((ps/n,ys/n))
+                count['by_kind'][kind]+=1
+        except (KeyError,TypeError,ValueError,AttributeError,ArithmeticError):continue
+    count['days']=len(days)
+    return index,count
+
+def archive_reference(x,e,archive):
+    kind=x['kind'];b=band(x['p_raw']);venue=x['key'].split('|')[1]
+    top=(e.get('picks',{}).get(kind) or {}).get('choice')==x['choice']
+    options=[]
+    for v in (venue,'*'):
+        for scope in ('全組合せ','最多確率1点') if top else ('全組合せ',):
+            g=archive.get((v,kind,x['model'],scope,b),{})
+            n=sum(map(len,g.values()));d=len(g)
+            if n:
+                rate=sum(y for a in g.values() for _,y in a)/n
+                avg=sum(p for a in g.values() for p,_ in a)/n
+                # Historical calibration is auxiliary, not max-EV evidence.
+                # Shrink rate toward raw; never increase the live estimate.
+                adjusted=min(x['p_raw'],(n*rate+30*x['p_raw'])/(n+30)) if n>=20 and d>=3 else None
+                options.append({'scope':scope,'venue':v,'n':n,'days':d,'rate':rate,'mean_p':avg,'adjusted':adjusted,'reference_edge':adjusted*x['odds']-1 if adjusted is not None else None})
+    return next((a for a in options if a['adjusted'] is not None),options[0] if options else None)
+
+
+def preview(r,cache,now,record,ev,archive=None):
     day=now.astimezone(k.JST).date().isoformat()
     try:
         e=r['elite'];key=f"{day}|{r['venue']}|{int(r['race'])}"
@@ -99,6 +169,10 @@ def preview(r,cache,now,record,ev):
                 x={'key':key,'kind':kind,'choice':c,'p_raw':p,'odds':lo,'odds_high':hi,'edge':edge,'at':now.isoformat(),'source_at':a.isoformat(),'odds_at':t.isoformat(),'start':s.isoformat(),'active':sorted(ids),'model':e['model'],'prob_model':'PL近似' if kind in k.EXTRA else '公開モデル','selection_version':MODEL_VERSION}
                 # Only rank 1 with complete odds belongs to the independently audited policy.
                 q,n,d=conservative(p,ev.get(evidence_key(x),{})) if i==0 and complete else (None,0,0)
+                ref=archive_reference(x,e,archive or {})
+                x['archive_reference']=ref
+                if q is not None and ref and ref['adjusted'] is not None:
+                    q=min(q,ref['adjusted'])
                 x.update(p_conservative=q,validation_n=n,validation_days=d,conservative_edge=q*lo-1 if q is not None else None,
                          kelly_indicator=k.fraction(q,lo) if q is not None and lo>1 else None,
                          validation='検証済・推定' if q is not None else '参考・検証不足')
@@ -136,11 +210,12 @@ def run(races,now,path,raw=None,clock=None):
             if key in wanted and root['extra_payouts'].get(key)!=v:root['extra_payouts'][key]=v;dirty=True
     except (ValueError,TypeError,OSError,UnicodeError,zipfile.BadZipFile):pass
     ev=evidence(state,root,day)
+    archive,archive_counts=archive_evidence(state,day)
     for r in races:
         try:key=f"{day}|{r['venue']}|{int(r['race'])}"
         except (KeyError,TypeError,ValueError):continue
         rec=state.get('elite_pro_v2',{}).get('records',{}).get(key,{})
-        p=preview(r,cache,(clock or (lambda:datetime.now(k.JST)))(),rec,ev)
+        p=preview(r,cache,(clock or (lambda:datetime.now(k.JST)))(),rec,ev,archive)
         if not p:continue
         r['live_value']=p
         for kind,info in p['kinds'].items():
@@ -149,7 +224,9 @@ def run(races,now,path,raw=None,clock=None):
                 root['records'][rk]=info['rows'][0];dirty=True
     if dirty:
         t=path.with_name(path.name+'.live_value.tmp');t.write_text(json.dumps(state,ensure_ascii=False,allow_nan=False),encoding='utf8');os.replace(t,path)
-    return summarize(state,root,day)
+    out=summarize(state,root,day);out['archive_evidence']=archive_counts
+    print('Live historical calibration:',archive_counts,flush=True)
+    return out
 
 def wrap(original):
     def process(races,current,history,now,raw,history_dir,state_path):
