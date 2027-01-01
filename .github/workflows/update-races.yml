@@ -3,6 +3,7 @@ name: Update race data
 on:
   workflow_dispatch:
   schedule:
+    - cron: '3-58/5 * * * *'
     # KeibaAI recovery slots (JST 08:13/08:43, 22:37/22:57)
     - cron: '13,43 23 * * *'
     - cron: '37,57 13 * * *'
