@@ -1,26 +1,179 @@
-# KeibaAI auto recovery v3
+# KeibaAI auto recovery v4
 name: KeibaAI automatic recovery v3
+
 on:
   workflow_dispatch:
   schedule:
-    # 08:00-08:59 JST (previous UTC day) and 09:00-22:59 JST.
-    - cron: '7,22,37,52 23 * * *'
-    - cron: '7,22,37,52 0-13 * * *'
+    - cron: '1-56/5 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/keiba-auto-recovery-v3.yml'
+
 permissions:
   contents: read
   actions: write
+
 concurrency:
   group: keiba-recovery-monitor
   cancel-in-progress: false
+
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - name: Check and recover stale published data
+      - name: Check and recover stale race update (24h)
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: python3 -u keiba_auto_recovery_v3.py
+        run: |
+          python3 -u - <<'PYTHON'
+          import json
+          import os
+          import time
+          from datetime import datetime, timezone
+          from urllib.parse import urlencode, urlsplit
+          from urllib.request import Request, urlopen
+          from zoneinfo import ZoneInfo
+
+          REPO = "jdvkg2dcff-eng/Keiba-AI_V2"
+          PUBLIC = "https://jdvkg2dcff-eng.github.io/Keiba-AI_V2/data/races.json"
+          BASE = f"https://api.github.com/repos/{REPO}/actions/workflows/update-races.yml"
+          BUSY = ("queued", "in_progress", "waiting", "requested", "pending")
+          STALE_MIN = 10
+          RETRY_MIN = 10
+          JST = ZoneInfo("Asia/Tokyo")
+
+          def parse(value):
+              t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+              if t.tzinfo is None:
+                  raise ValueError("missing timezone")
+              return t
+
+          def minutes(now, value):
+              age = (now - parse(value)).total_seconds() / 60
+              if age < -2:
+                  raise ValueError("future timestamp")
+              return max(0, age)
+
+          def decision(now, runs):
+              if not isinstance(runs, list) or any(not isinstance(r, dict) for r in runs):
+                  raise ValueError("invalid runs")
+              if any(not isinstance(r.get("status"), str) for r in runs):
+                  raise ValueError("missing status")
+              if any(r["status"] != "completed" for r in runs):
+                  return "BUSY", "Main workflow active or queued; do not cancel or duplicate."
+              if not runs:
+                  return "DISPATCH", "No previous workflow run found."
+              latest = max(runs, key=lambda r: parse(r["created_at"]))
+              age = minutes(now, latest["updated_at"])
+              if latest.get("conclusion") == "success" and age < STALE_MIN:
+                  return "FRESH", f"Latest successful run ended {age:.1f} min ago."
+              if age < RETRY_MIN:
+                  return "COOLDOWN", f"Latest attempt completed {age:.1f} min ago."
+              return "DISPATCH", f"Last attempt ended {age:.1f} min ago; recovery required."
+
+          def http(url, token=None, payload=None):
+              headers = {"User-Agent": "KeibaAI-recovery-v4", "Cache-Control": "no-cache"}
+              if token:
+                  if urlsplit(url).netloc != "api.github.com":
+                      raise ValueError("invalid API destination")
+                  headers.update({
+                      "Authorization": "Bearer " + token,
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28"
+                  })
+              if payload is not None:
+                  headers["Content-Type"] = "application/json"
+              request = Request(
+                  url,
+                  headers=headers,
+                  data=None if payload is None else json.dumps(payload).encode()
+              )
+              with urlopen(request, timeout=15) as response:
+                  raw = response.read(32_000_001)
+                  if len(raw) > 32_000_000:
+                      raise ValueError("response too large")
+                  return json.loads(raw) if raw else None
+
+          def list_runs(token, branch):
+              def get(**query):
+                  data = http(BASE + "/runs?" + urlencode({"branch": branch, **query}), token)
+                  runs = data["workflow_runs"]
+                  if not isinstance(runs, list):
+                      raise ValueError("invalid response")
+                  return runs
+              runs = get(per_page=30)
+              for status in BUSY:
+                  runs.extend(get(per_page=1, status=status))
+              return runs
+
+          def public_health(now):
+              try:
+                  rows = http(PUBLIC + "?watchdog=" + str(int(time.time())))
+                  if not isinstance(rows, list) or not rows:
+                      return "UNAVAILABLE"
+                  today = now.astimezone(JST).date().isoformat()
+                  entries = [
+                      r for r in rows
+                      if isinstance(r, dict)
+                      and r.get("date") == today
+                      and isinstance(r.get("horses"), list)
+                      and len(r["horses"]) >= 3
+                  ]
+                  if not entries:
+                      return "NO_TODAY (may be before publication / no races)"
+                  ages = [minutes(now, r["updated_at"]) for r in entries]
+                  return ("STALE" if max(ages) >= 15 else "FRESH") + f" ({max(ages):.1f} min oldest)"
+              except Exception as exc:
+                  return "UNAVAILABLE (" + type(exc).__name__ + ")"
+
+          def notify(message):
+              url = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
+              parts = urlsplit(url)
+              if parts.scheme != "https" or parts.netloc not in {"discord.com", "discordapp.com"} or not parts.path.startswith("/api/webhooks/"):
+                  return
+              try:
+                  http(url, payload={"content": message, "allowed_mentions": {"parse": []}})
+              except Exception as exc:
+                  print("Discord notification failed:", type(exc).__name__)
+
+          def summary(now, status, message, health):
+              line = f"{now.astimezone(JST).isoformat()} JST | {status} | {message} | published data: {health}"
+              print(line)
+              path = os.getenv("GITHUB_STEP_SUMMARY")
+              if path:
+                  with open(path, "a", encoding="utf-8") as output:
+                      output.write("### KeibaAI 24h recovery v4\n\n" + line + "\n")
+
+          def main():
+              if os.getenv("GITHUB_REPOSITORY") != REPO:
+                  raise SystemExit("Wrong repository: refusing dispatch.")
+              token = os.environ["GH_TOKEN"]
+              branch = os.environ["DEFAULT_BRANCH"]
+              now = datetime.now(timezone.utc)
+              health = public_health(now)
+              try:
+                  workflow = http(BASE, token)
+                  if workflow.get("state") != "active":
+                      raise RuntimeError("Main workflow is disabled")
+                  status, message = decision(now, list_runs(token, branch))
+                  if status == "DISPATCH":
+                      status, message = decision(datetime.now(timezone.utc), list_runs(token, branch))
+                      if status == "DISPATCH":
+                          http(BASE + "/dispatches", token, {"ref": branch})
+                          status = "DISPATCHED"
+                          message = "Recovery request accepted; publication not yet confirmed."
+                          notify("【KeibaAI 自動復旧】更新を再起動しました。公開結果は次回監視で確認します。")
+                  summary(now, status, message, health)
+              except Exception as exc:
+                  summary(now, "ERROR", type(exc).__name__ + ": no further dispatch attempted", health)
+                  if now.astimezone(JST).minute < 5:
+                      notify("【KeibaAI 更新監視】復旧処理に失敗しました。Actions のログを確認してください。")
+                  raise SystemExit("Recovery check failed; inspect workflow permissions/state.") from None
+
+          if __name__ == "__main__":
+              main()
+          PYTHON
