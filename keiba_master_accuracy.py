@@ -130,6 +130,31 @@ def read_model(now,path=MODEL_PATH):
         if m['version']!=VERSION or m['status']!='SHADOW' or not 0<=(now.date()-date.fromisoformat(m['cutoff'])).days<=93 or w.shape!=(3,D) or not np.isfinite(w).all():return None
         return m
     except (OSError,ValueError,KeyError,TypeError):return None
+# Independent 29-year candidate; never replaces the rolling training cache.
+def read_full_history(now,path=None):
+    import hashlib
+    if path is None:path=Path(__file__).resolve().with_name('keiba_master_29y.json')
+    try:
+        raw=path.read_bytes();m=json.loads(raw)
+        expected=list(archive.months('202701'))
+        if m['version']!=VERSION or m['status']!='SHADOW' or m['cutoff']!='2027-01-01' or m['missing'] or m['months']!=expected:return None
+        if not 0<=(now.date()-date.fromisoformat(m['cutoff'])).days<=93:return None
+        if m['train']<1000 or m['test']<150 or m['test_days']<10:return None
+        if not m['stats']['long']['rank_logloss']<m['stats']['early']['rank_logloss']:return None
+        for w in [m['w'],*m['local'].values()]:
+            a=np.asarray(w,float)
+            if a.shape!=(3,D) or not np.isfinite(a).all():return None
+        m['candidate_id']='long29_'+hashlib.sha256(raw).hexdigest()[:16]
+        return m
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,OverflowError):return None
+
+def full_history_picks(model,x,ids,venue):
+    name=model['candidate_id'];w=np.asarray(model['w'])
+    out={name:picks(tensor(x,w),ids)}
+    if venue in model['local']:
+        out[name+'_local']=picks(tensor(x,np.asarray(model['local'][venue])),ids)
+    return out
+
 def actual(state,key,rec):
     try:
         e=state['elite_pro_v2']['records'][key];r=e['result'];ids=rec['active'];f=state['forecasts'][key]
@@ -213,6 +238,11 @@ def run(races,current,history,now,state_path):
             a=json.loads(MODEL_PATH.read_text())
             if a.get('version')==VERSION:report['archive']={k:v for k,v in a.items() if k not in ('w','local')}
         except (ValueError,OSError,TypeError):pass
+    full_model=read_full_history(now.astimezone(u.JST))
+    if full_model:
+        report['archive_short']=report['archive']
+        report['archive']={k:v for k,v in full_model.items() if k not in ('w','local')}
+        report['archive']['source']='MyDrive 1998-2026 (fixed independent candidate)'
     report['policies']=[{'venue':v,'kind':k,**p} for (v,k),p in policies.items()]
     # Only use current snapshot before start. Reconstruct past features from existing input history.
     if not any(r.get('date')==iso and not r.get('completed') for r in races):return report
@@ -266,6 +296,8 @@ def run(races,current,history,now,state_path):
                 if len(observed)>=3:
                     styles=np.array([1 if n['style']=='逃げ・先行' else -1 if n['style']=='差し・追込' else 0 for n in notes]);bias=.3*sum(observed)/(len(observed)+5)
                     models['long_today_bias']=picks(tensor(x,local,bias=bias*styles),ids)
+            if full_model:
+                models.update(full_history_picks(full_model,x,ids,r['venue']))
             published={}
             for k,z in control.items():
                 policy=policies.get((r['venue'],k),{});name=policy.get('model') if policy.get('status')=='ADOPT' and policy.get('model') in models else 'control'
@@ -275,7 +307,7 @@ def run(races,current,history,now,state_path):
             done=datetime.now(u.JST)
             if done>=start or (done-source).total_seconds()>900:continue
             ctx=['馬場:'+str(m.get('馬場')),'クラス:'+str(u.classify(m)['label']),'競馬場:'+r['venue'],'先行競合:'+str(sum(n['style']=='逃げ・先行' for n in notes)),'当日傾向:'+('観測あり' if len(observed)>=3 else '不足')]
-            rec=dict(version=VERSION,at=done.isoformat(),source_at=source.isoformat(),start=start.isoformat(),active=ids,models=models,published=published,context=ctx,market_at=market[1] if market else None,jockey_details=dict(zip(ids,rider_details)),archive_cutoff=model['cutoff'] if model else None)
+            rec=dict(version=VERSION,at=done.isoformat(),source_at=source.isoformat(),start=start.isoformat(),active=ids,models=models,published=published,context=ctx,market_at=market[1] if market else None,jockey_details=dict(zip(ids,rider_details)),archive_cutoff=model['cutoff'] if model else None,archive29_id=full_model['candidate_id'] if full_model else None,archive29_cutoff=full_model['cutoff'] if full_model else None)
             records[rid]=rec;r['master_accuracy']=rec
         except (KeyError,ValueError,TypeError,ArithmeticError,IndexError) as exc:print('Master race skip',type(exc).__name__,flush=True)
     u.atomic(path,state);return report
