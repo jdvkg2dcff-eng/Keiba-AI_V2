@@ -1,0 +1,45 @@
+name: KeibaAI master chronological training
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 19 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: keiba-master-training
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .keiba-history
+          key: master-archive-read-${{ github.run_id }}
+          restore-keys: keiba-long-history-v1-
+      - uses: actions/cache/restore@v4
+        with:
+          path: .race-cache
+          key: master-race-read-${{ github.run_id }}
+          restore-keys: nar-history-
+      - uses: actions/cache/restore@v4
+        with:
+          path: .keiba-master
+          key: master-read-${{ github.run_id }}
+          restore-keys: keiba-master-v1-
+      - run: pip install numpy==2.2.6
+      - name: Train on closed historical months
+        run: python -u keiba_master_accuracy.py
+      - uses: actions/cache/save@v4
+        with:
+          path: .keiba-master
+          key: keiba-master-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: master-accuracy-training
+          path: .keiba-master/model.json

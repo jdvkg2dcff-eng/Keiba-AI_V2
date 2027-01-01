@@ -48,6 +48,12 @@ jobs:
       - name: Restore V3 durable state
         continue-on-error: true
         run: python -u keiba_v3_archive.py restore
+      # KeibaAI master accuracy restore v1
+      - uses: actions/cache/restore@v4
+        with:
+          path: .keiba-master
+          key: keiba-master-live-read-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: keiba-master-v1-
       - run: python -u update.py
         env:
           NAR_USE_AUTHORIZED: ${{ vars.NAR_USE_AUTHORIZED }}

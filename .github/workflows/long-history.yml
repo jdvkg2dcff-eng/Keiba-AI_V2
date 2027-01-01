@@ -1,0 +1,52 @@
+name: KeibaAI long history research
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 18 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: keiba-long-history-research
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .race-cache
+          key: nar-history-readonly-long-${{ github.run_id }}
+          restore-keys: nar-history-
+      - uses: actions/cache/restore@v4
+        with:
+          path: .keiba-history
+          key: keiba-long-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: keiba-long-history-v1-
+      - name: Historical class audit (independent of live update)
+        env:
+          NAR_USE_AUTHORIZED: ${{ vars.NAR_USE_AUTHORIZED }}
+          KEIBA_ARCHIVE_AUTO: ${{ vars.KEIBA_ARCHIVE_AUTO }}
+        run: python -u keiba_long_history.py --fetch-one
+      - name: Extended archive rule audit (separate reference)
+        timeout-minutes: 25
+        continue-on-error: true
+        run: |
+          pip install numpy==2.2.6
+          python -u keiba_extended_archive.py
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .keiba-history
+          key: keiba-long-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: keiba-long-history-report
+          path: |
+            .keiba-history/report.json
+            .keiba-history/extended-report.json
