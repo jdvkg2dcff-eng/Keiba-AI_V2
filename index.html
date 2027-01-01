@@ -1792,10 +1792,16 @@ if(a)host.append(E('p','長期学習 '+(a.status||'WAIT')+'｜学習 '+(a.train?
 const fresh=x&&Date.parse(x.source_at)<=Date.now()&&Date.now()-Date.parse(x.source_at)<=900000&&Date.now()<Date.parse(x.start)&&!r.completed;
 if(fresh){
 host.append(E('h3',r.venue+' '+r.race+'R'),table(['券種','組合せ','推定','校正参考','評価','根拠照合','モデル'],Object.entries(x.published||{}).map(([k,p])=>[kinds[k],p.choice,pct(p.p),pct(p.calibrated),p.grade,p.n+'R / 下限 '+pct(p.lower),p.model])));
+if(x.jockey_details){
+ const j=E('details');j.append(E('summary','騎手評価・能力補正（発走前）'),E('small','過去の馬の強さを考慮した着順残差。騎手の因果効果ではありません。実績不足は補正なし。勝率・複勝率は評価用の過去加重実績。'));
+ const val=v=>Number.isFinite(v)?(v>=0?'+':'')+v.toFixed(3):'—';
+ j.append(table(['馬番','騎手','照合数','勝率','複勝率','総合補正','当地補正','距離・コース','馬場','脚質','騎乗馬相性','乗替差','状態'],Object.entries(x.jockey_details).map(([n,p])=>[n,p.rider||'不明',p.n,pct(p.win_rate),pct(p.place_rate),val(p.adjustment),val(p.venue),val(p.course),val(p.going),val(p.style),val(p.pair)+' ('+p.pair_n+'走)',val(p.change),p.status])));host.append(j)
+}
 const details=E('details');details.append(E('summary','比較候補（未採用含む）'));for(const [m,ps] of Object.entries(x.models||{}))details.append(E('h4',m),table(['券種','組合せ','確率'],Object.entries(ps).map(([k,v])=>[kinds[k],v.choice,pct(v.p)])));host.append(details)
 }else host.append(E('p','発走前の新しい保存予想待ち'));
 if(stats?.grades)host.append(E('h3','A・S別 実測的中率'),table(['券種','A 照合','A 的中率','S 照合','S 的中率'],Object.keys(kinds).map(k=>[kinds[k],stats.grades[k].A.n,pct(stats.grades[k].A.rate),stats.grades[k].S.n,pct(stats.grades[k].S.rate)])));
 if(stats?.policies?.length){const d=E('details');d.append(E('summary','競馬場・券種の独立比較'),table(['競馬場','券種','候補','状態','照合','候補的中','基準的中'],stats.policies.map(p=>[p.venue,kinds[p.kind],p.model,p.status,p.test.n,pct(p.test.rate),pct(p.control.rate)])));host.append(d)}
+if(stats?.policies?.some(p=>p.jockey_ablation)){const d=E('details');d.append(E('summary','騎手補正だけの比較（同一レース）'),table(['競馬場','券種','騎手モデル','照合','補正あり','追加補正なし','判定'],stats.policies.filter(p=>p.jockey_ablation).map(p=>[p.venue,kinds[p.kind],p.model,p.jockey_ablation.candidate.n,pct(p.jockey_ablation.candidate.rate),pct(p.jockey_ablation.base.rate),p.jockey_ablation.passed?'通過':'未通過'])));host.append(d)}
 if(stats?.failures?.length){const d=E('details');d.append(E('summary','条件別外れの集計（原因の断定ではない）'),table(['券種','条件','照合','外れ'],stats.failures.map(p=>[kinds[p.kind],p.condition,p.n,p.miss])));host.append(d)}
 }
 async function refresh(){try{const res=await fetch('data/stats.json',{cache:'no-store'});if(res.ok){stats=(await res.json()).master_accuracy;sig='';render()}}catch{}}

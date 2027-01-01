@@ -6,6 +6,7 @@ from collections import defaultdict
 import numpy as np
 import keiba_elite_ultra as u
 import keiba_long_history as archive
+import keiba_jockey_rating as jockey
 VERSION='master-rank-v1'
 KINDS=('win','place','pair','exacta','wide','trio','trifecta')
 MODEL_PATH=Path('.keiba-master/model.json')
@@ -153,7 +154,7 @@ def lower(v):
     wilson=(p+z*z/(2*n)-z*math.sqrt(p*(1-p)/n+z*z/(4*n*n)))/(1+z*z/n)
     cl=u.cluster_lower([(a[0],a[2]) for a in v]);return max(0.,min(wilson,cl if cl is not None else 0.))
 def evaluate(records,state,today):
-    cut=(date.fromisoformat(today)-timedelta(days=30)).isoformat();select_end=(date.fromisoformat(today)-timedelta(days=60)).isoformat();train=defaultdict(list);test=defaultdict(list);bands=defaultdict(list);grades=defaultdict(list);failures=defaultdict(lambda:[0,0]);totals=defaultdict(list)
+    cut=(date.fromisoformat(today)-timedelta(days=30)).isoformat();select_end=(date.fromisoformat(today)-timedelta(days=60)).isoformat();train=defaultdict(list);test=defaultdict(list);bands=defaultdict(list);grades=defaultdict(list);failures=defaultdict(lambda:[0,0]);totals=defaultdict(list);rider_pairs=defaultdict(list)
     for key,r in records.items():
         day=key[:10];venue=key.split('|')[1]
         if day>=today or r.get('version')!=VERSION:continue
@@ -165,7 +166,9 @@ def evaluate(records,state,today):
             for model,picks_ in r['models'].items():
                 z=picks_[kind];a=(day,z['p'],int(z['choice'] in win));totals[(model,kind)].append(a)
                 band=min(9,int(10*z['p']));bands[(venue,kind,model,band)].append(a)
-                if model!='control' and day<cut:(train if day<select_end else test)[(venue,kind,model)].append((a,b))
+                if model!=jockey.BASE and model!='control' and day<cut:(train if day<select_end else test)[(venue,kind,model)].append((a,b))
+                if model in jockey.CANDIDATES and jockey.BASE in r['models'] and select_end<=day<cut:
+                    ab=r['models'][jockey.BASE][kind];rider_pairs[(venue,kind,model)].append((a,(day,ab['p'],int(ab['choice'] in win))))
             z=r.get('published',{}).get(kind)
             if z:
                 y=int(z['choice'] in win)
@@ -183,7 +186,13 @@ def evaluate(records,state,today):
         _,key=max(choices);rows=test.get(key,[]);a=[x for x,b in rows];b=[b for x,b in rows];aa,bb=summary(a),summary(b)
         lo=u.cluster_lower([(x[0],x[2]-y[2]) for x,y in rows]) if rows else None
         ok=len(rows)>=100 and len({x[0] for x in a})>=10 and lo is not None and lo>0 and aa['brier']<=bb['brier'] and aa['logloss']<=bb['logloss']
-        policies[(venue,kind)]={'model':key[2],'status':'ADOPT' if ok else 'KEEP' if len(rows)>=100 else 'WAIT','test':aa,'control':bb,'delta_lower':lo}
+        ablation=None
+        if key[2] in jockey.CANDIDATES:
+            rp=rider_pairs.get(key,[]);ra=[a for a,b in rp];rb=[b for a,b in rp];sa,sb=summary(ra),summary(rb)
+            rl=u.cluster_lower([(a[0],a[2]-b[2]) for a,b in rp]) if rp else None
+            rider_ok=len(rp)>=100 and len({a[0] for a in ra})>=10 and rl is not None and rl>0 and sa['logloss']<=sb['logloss'] and sa['brier']<=sb['brier']
+            ok=ok and rider_ok;ablation={'candidate':sa,'base':sb,'lower':rl,'passed':rider_ok}
+        policies[(venue,kind)]={'jockey_ablation':ablation,'model':key[2],'status':'ADOPT' if ok else 'KEEP' if len(rows)>=100 else 'WAIT','test':aa,'control':bb,'delta_lower':lo}
     return policies,bands,{'comparison':{m:{k:summary(a) for (mm,k),a in totals.items() if mm==m} for m,k in totals},'grades':{k:{g:summary(grades[(k,g)]) for g in ('A','S')} for k in KINDS},'failures':[{'kind':k,'condition':c,'n':a[0],'miss':a[1]} for (k,c),a in sorted(failures.items())]}
 def grade(a,p,today):
     # Calibration is separate from model selection: old sample vs most recent independent 30d.
@@ -207,7 +216,7 @@ def run(races,current,history,now,state_path):
     report['policies']=[{'venue':v,'kind':k,**p} for (v,k),p in policies.items()]
     # Only use current snapshot before start. Reconstruct past features from existing input history.
     if not any(r.get('date')==iso and not r.get('completed') for r in races):return report
-    book,_=u.dataset(history,day,False);meta={};raw=defaultdict(dict)
+    book,jbook=jockey.build(history,day);meta={};raw=defaultdict(dict)
     for m in current[1]:
         try:meta[u.key(m)]=m
         except (KeyError,ValueError,TypeError):pass
@@ -229,6 +238,11 @@ def run(races,current,history,now,state_path):
             for k in u.KINDS:
                 a=e['picks'][k];control[k]={'choice':a['choice'],'p':float(a['p'])}
             models={'control':control,'early_proxy':picks(tensor(x,np.tile(np.pad(u.EARLY,(0,D-len(u.EARLY))),(3,1))),ids)}
+            rider_details=[jbook.assess(book,h,m,day) for h in rows]
+            variants=jockey.scores(p,rider_details)
+            if variants:
+                models[jockey.BASE]=picks(fromwin(p),ids)
+                for name,adjusted in variants.items():models[name]=picks(fromwin(adjusted),ids)
             # Original frozen forecast is preserved independently when available.
             old=e.get('baseline_win')
             if old and set(old)==set(ids):models['legacy_proxy']=picks(fromwin([old[n] for n in ids]),ids)
@@ -261,7 +275,7 @@ def run(races,current,history,now,state_path):
             done=datetime.now(u.JST)
             if done>=start or (done-source).total_seconds()>900:continue
             ctx=['馬場:'+str(m.get('馬場')),'クラス:'+str(u.classify(m)['label']),'競馬場:'+r['venue'],'先行競合:'+str(sum(n['style']=='逃げ・先行' for n in notes)),'当日傾向:'+('観測あり' if len(observed)>=3 else '不足')]
-            rec=dict(version=VERSION,at=done.isoformat(),source_at=source.isoformat(),start=start.isoformat(),active=ids,models=models,published=published,context=ctx,market_at=market[1] if market else None,archive_cutoff=model['cutoff'] if model else None)
+            rec=dict(version=VERSION,at=done.isoformat(),source_at=source.isoformat(),start=start.isoformat(),active=ids,models=models,published=published,context=ctx,market_at=market[1] if market else None,jockey_details=dict(zip(ids,rider_details)),archive_cutoff=model['cutoff'] if model else None)
             records[rid]=rec;r['master_accuracy']=rec
         except (KeyError,ValueError,TypeError,ArithmeticError,IndexError) as exc:print('Master race skip',type(exc).__name__,flush=True)
     u.atomic(path,state);return report
