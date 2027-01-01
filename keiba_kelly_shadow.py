@@ -198,6 +198,11 @@ def summarize_kind(state,day,kind):
     out={'date':day,'groups':{},'scope':kind,'version':ROOT}
     for g in ('S','A','WAIT'):
         rows=sorted((x for x in records.values() if x.get('kind','win')==kind and x['grade']==g and x['key'][:10]<=day),key=lambda x:(x['key'][:10],x['at'],x['key']))
+        details=[]
+        for x in reversed(rows):
+            date,venue,race=x['key'].split('|',2)
+            status,y,_=settle(state,x)
+            details.append({'date':date,'venue':venue,'race':race,'choice':x['choice'],'status':status,'hit':y})
         days={}
         for x in rows:days.setdefault(x['key'][:10],[]).append(x)
         balance=1.;peak=1.;dd=0.;n=hits=zero=missing=excluded=skipped=applied=0;stake=returned=0.;logloss=0.;brier=0.
@@ -222,7 +227,7 @@ def summarize_kind(state,day,kind):
             stake+=balance*invested;returned+=balance*paid
             balance*=1+paid-invested;applied+=len(plans)
             peak=max(peak,balance);dd=max(dd,1-balance/peak)
-        out['groups'][g]={'saved':len(rows),'settled':n,'hits':hits,'zero':zero,'pending':missing,'excluded':excluded,'simulated':applied,'skipped_days':skipped,'balance_index':100*balance,'roi':returned/stake if stake else None,'drawdown_day_end':dd if applied else None,'brier':brier/n if n else None,'logloss':logloss/n if n else None}
+        out['groups'][g]={'records':details,'saved':len(rows),'settled':n,'hits':hits,'zero':zero,'pending':missing,'excluded':excluded,'simulated':applied,'skipped_days':skipped,'balance_index':100*balance,'roi':returned/stake if stake else None,'drawdown_day_end':dd if applied else None,'brier':brier/n if n else None,'logloss':logloss/n if n else None}
     return out
 def summarize(state,day):
     w=summarize_kind(state,day,'win')

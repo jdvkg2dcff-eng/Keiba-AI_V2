@@ -1612,25 +1612,56 @@ tick();setInterval(tick,3000);
 </script>
 
 <script>
-// KeibaAI Kelly virtual audit v3
+// KeibaAI Kelly virtual audit v4
 (function(){
 'use strict';
 const E=(tag,t)=>{let e=document.createElement(tag);if(t!=null)e.textContent=t;return e};
 const pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'—';
 const kinds=[['win','単勝'],['place','複勝'],['pair','馬連'],['exacta','馬単'],['wide','ワイド'],['trio','三連複'],['trifecta','三連単']];
-let host,last=0;
+let host,last=0,previous;
+const ui=new Map();
+const remember=(id,initial)=>{if(!ui.has(id))ui.set(id,{open:initial,page:0,filter:'all'});return ui.get(id)};
+function disclosure(id,title,initial=false){
+ let state=remember(id,initial),d=E('details');d.open=state.open;d.append(E('summary',title));
+ d.addEventListener('toggle',()=>{state.open=d.open});return d;
+}
+function history(q,id){
+ let d=disclosure(id,'保存明細を見る（'+q.saved+'点）'),state=remember(id,false);
+ if(!Array.isArray(q.records)){d.append(E('p','明細データは次回の更新時に反映されます。'));return d}
+ if(!q.records.length){d.append(E('p','保存済みの記録はありません。'));return d}
+ let filter=E('select');filter.setAttribute('aria-label','照合結果の絞り込み');
+ for(const [v,l] of [['all','すべて'],['hit','的中'],['miss','不的中'],['pending','未照合'],['excluded','対象外']]){let o=E('option',l);o.value=v;filter.append(o)}
+ filter.value=state.filter;
+ let body=E('div');body.style.overflowX='auto';
+ let nav=E('div');nav.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0';
+ let prev=E('button','前へ'),next=E('button','次へ'),counter=E('small');prev.type=next.type='button';nav.append(prev,counter,next);
+ const status=x=>x.status==='settled'?(x.hit===1?'hit':'miss'):x.status==='excluded'?'excluded':'pending';
+ const statusText={hit:'的中',miss:'不的中',excluded:'対象外',pending:'未照合'};
+ function draw(){
+  let rows=q.records.filter(x=>state.filter==='all'||status(x)===state.filter),max=Math.max(0,Math.ceil(rows.length/25)-1);state.page=Math.min(max,Math.max(0,state.page));
+  body.replaceChildren();let table=E('table');table.style.cssText='min-width:440px;width:100%;border-collapse:collapse;text-align:left';
+  let tr=E('tr');for(let l of ['開催日','競馬場・R','保存組合せ','照合結果']){let th=E('th',l);th.style.padding='6px';tr.append(th)}let thead=E('thead');thead.append(tr);table.append(thead);
+  let tb=E('tbody');for(let x of rows.slice(state.page*25,state.page*25+25)){let r=E('tr');for(let v of [x.date,x.venue+' '+x.race+'R',x.choice,statusText[status(x)]]){let td=E('td',v);td.style.cssText='padding:6px;border-top:1px solid #64748b55;white-space:nowrap';r.append(td)}tb.append(r)}table.append(tb);
+  if(rows.length)body.append(table);else body.append(E('p','該当する明細はありません。'));
+  counter.textContent=rows.length?(state.page*25+1)+'–'+Math.min(rows.length,(state.page+1)*25)+' / '+rows.length+'点':'0点';prev.disabled=state.page===0;next.disabled=state.page>=max;
+ }
+ filter.addEventListener('change',()=>{state.filter=filter.value;state.page=0;draw()});prev.addEventListener('click',()=>{state.page--;draw()});next.addEventListener('click',()=>{state.page++;draw()});
+ d.append(filter,body,nav);draw();return d;
+}
+
 function render(s){
  if(!host){let a=document.getElementById('keiba-as-extract-separated')||document.getElementById('keiba-elite-panel')||document.querySelector('section');if(!a)return;host=E('section');host.id='keiba-kelly-audit';a.after(host)}
+ let fingerprint=JSON.stringify(s);if(fingerprint===previous&&host.childNodes.length)return;previous=fingerprint;
  host.replaceChildren(E('h2','ケリー基準｜7券種の仮想検証'),E('small','発走前オッズと公式払戻で比較。複勝・ワイドは下限。全券種・ランク別の仮想資産であり合算しません。'));
  if(!s?.by_kind){host.append(E('p','検証データ更新待ち'));return}
  for(const [kind,label] of kinds){
-  let box=E('details');box.open=kind==='win'||kind==='place';box.append(E('summary',label));
+  let box=disclosure(kind,label,kind==='win'||kind==='place');
   if(['exacta','trio','trifecta'].includes(kind))box.append(E('small','独立着順モデル・実測で認定。既存ELITEの信頼度を流用しません。'));
   for(let g of ['S','A']){
    let q=s.by_kind[kind]?.[g];if(!q)continue;
-   box.append(E('h4','信頼度 '+g),E('p','保存 '+q.saved+'点 ／ 照合 '+q.settled+'点 ／ 的中 '+q.hits+'点（'+pct(q.settled?q.hits/q.settled:null)+'）'),E('p','仮想指数：'+(q.simulated?q.balance_index.toFixed(2):'未検証')+' ／ 仮想回収率：'+pct(q.roi)+' ／ 日末最大下落：'+pct(q.drawdown_day_end)),E('small','仮想適用 '+q.simulated+'点・対象外/未確定 '+q.excluded+'/'+q.pending+'点・未集計日 '+q.skipped_days+'日'));
+   box.append(E('h4','信頼度 '+g),E('p','保存 '+q.saved+'点 ／ 照合 '+q.settled+'点 ／ 的中 '+q.hits+'点（'+pct(q.settled?q.hits/q.settled:null)+'）'),E('p','仮想指数：'+(q.simulated?q.balance_index.toFixed(2):'未検証')+' ／ 仮想回収率：'+pct(q.roi)+' ／ 日末最大下落：'+pct(q.drawdown_day_end)),E('small','仮想適用 '+q.simulated+'点・対象外/未確定 '+q.excluded+'/'+q.pending+'点・未集計日 '+q.skipped_days+'日'),history(q,kind+'-'+g));
   }
-  let w=s.by_kind[kind]?.WAIT;if(w)box.append(E('p','検証待ち（参考） '+w.saved+'点保存 / '+w.settled+'点照合 / '+w.hits+'点的中。仮想運用対象外。'));
+  let w=s.by_kind[kind]?.WAIT;if(w)box.append(E('p','検証待ち（参考） '+w.saved+'点保存 / '+w.settled+'点照合 / '+w.hits+'点的中。仮想運用対象外。'),history(w,kind+'-WAIT'));
   host.append(box)
  }
  host.append(E('small','固定研究条件：各仮想資産を初期100、1/4ケリー・1点上限1%・日上限5%で検証。未確定日を除いた参考値。実購入なし。'));
