@@ -102,8 +102,8 @@ def staged(p,styles,gates,distance,seed,trials=4096):
         options=[]
         for o in order:
             a,b,c=map(int,o[:3]);pair=tuple(sorted((a,b)));trio=tuple(sorted((a,b,c)))
-            options.append({'win':[(a,)],'place':[(i,) for i in o[:2 if n<=7 else 3]],'pair':[pair],'exacta':[(a,b)],'wide':[tuple(sorted(t)) for t in ((a,b),(a,c),(b,c))],'trio':[trio],'trifecta':[(a,b,c)]}[k])
-        counts=Counter(t for picks in options for t in picks);choice=counts.most_common(1)[0][0];best[k]=list(choice);events[k]=np.array([choice in picks for picks in options],float)
+            options.append({'win':[(a,)],'place':[(int(i),) for i in o[:2 if n<=7 else 3]],'pair':[pair],'exacta':[(a,b)],'wide':[tuple(sorted(t)) for t in ((a,b),(a,c),(b,c))],'trio':[trio],'trifecta':[(a,b,c)]}[k])
+        counts=Counter(t for picks in options for t in picks);choice=counts.most_common(1)[0][0];best[k]=[int(i) for i in choice];events[k]=np.array([choice in picks for picks in options],float)
     corr=[]
     for k in keys:
         corr.append([float(np.corrcoef(events[k],events[j])[0,1]) if events[k].std()>0 and events[j].std()>0 else None for j in keys])

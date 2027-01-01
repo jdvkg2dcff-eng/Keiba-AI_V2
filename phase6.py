@@ -363,3 +363,11 @@ process = _wrap_keiba_live_value(process)
 # KeibaAI extended research v1
 from keiba_extended_research import wrap as _wrap_extended_research
 process = _wrap_extended_research(process)
+
+# KeibaAI observed motion v1
+from keiba_motion_model import wrap as _wrap_observed_motion
+process = _wrap_observed_motion(process)
+
+# KeibaAI JSON output boundary v1
+from keiba_json_output import wrap as _wrap_json_output
+process = _wrap_json_output(process)

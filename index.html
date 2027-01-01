@@ -1718,4 +1718,26 @@ async function refresh(){try{let a=await fetch('data/stats.json',{cache:'no-stor
 setInterval(()=>{try{render()}catch{}},1800);setInterval(refresh,60000);refresh();render();})();
 
 </script>
+
+<script>
+// KeibaAI observed motion v1
+(function(){'use strict';const E=(t,s)=>{const e=document.createElement(t);if(s!=null)e.textContent=s;return e},pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'—',num=x=>Number.isFinite(x)?x.toFixed(2):'—';let host,sig='',stats=null;
+function table(head,rows){let d=E('div'),t=E('table');d.style.overflowX='auto';for(let a of [head,...rows]){let tr=E('tr');for(let s of a)tr.append(E(a===head?'th':'td',String(s??'—')));t.append(tr)}d.append(t);return d}
+const labels={'1C':'1コーナー','2C':'2コーナー','3C':'3コーナー','4C':'4コーナー','finish':'ゴール','late':'上がり3F'};
+function render(){let r;try{r=current()}catch{return}if(!r)return;
+if(!host){let a=document.getElementById('keiba-extended-research')||document.getElementById('keiba-elite-panel')||document.getElementById('raceMeta')?.closest('section');if(!a)return;host=E('section');host.id='keiba-observed-motion';a.before(host)}
+let z=r.motion_research,fresh=z&&!r.completed&&Date.now()<Date.parse(z.start)&&Date.now()-Date.parse(z.at)<=900000&&Date.now()>=Date.parse(z.at)&&JSON.stringify(z.active.slice().sort())===JSON.stringify(r.horses.filter(h=>!h.cancelled).map(h=>String(h.no)).sort());let sk=JSON.stringify([r.date,r.venue,r.race,z?.at,fresh,stats]);if(sk===sig)return;sig=sk;
+host.replaceChildren(E('h2','実績学習型・展開予想'),E('small','公式のコーナー通過順・着順・上がり3Fで学習。実走距離・進路妨害・消耗・騎手の実動作は直接測定できないため、それらの断定はしません。'));
+let p=stats?.policy;if(p){host.append(E('p',`学習 ${p.train_races}R ／ 未使用日検証 ${p.test_races}R`));host.append(table(['区間','学習R','検証R・日','平均誤差','簡易基準','状態'],Object.entries(labels).map(([k,l])=>{let a=p.metrics?.[k];return[l,a?.train_races??0,`${a?.test_races??0}R / ${a?.test_days??0}日`,a?num(a.mae)+a.unit:'—',a?num(a.baseline_mae)+a.unit:'—',a?.passed?'🟢 過去検証通過':'🟡 検証不足・未採用']})));}
+let a=stats?.prospective;if(a)host.append(E('p',`発走前保存の単勝比較 ${a.n}R：新モデル ${a.hit}R ／現行 ${a.baseline_hit}R 的中`));
+if(!fresh||!z.simulation){host.append(E('p',fresh?z.status:'発走前の新しい推定待ち'),E('small','基準未達の区間を無理に「緑」にしません。既存予想を維持。'));return}
+const s=z.simulation, name=n=>n+' '+(r.horses.find(h=>String(h.no)===n)?.name||'');host.append(E('p',z.status+' ／ '+z.layout_source+' ／ '+s.trials+'回'));
+host.append(table(['馬',...s.stages.map(k=>labels[k]),'1着','2着内','3着内'],z.active.map((n,i)=>[name(n),...s.mean_rank.map(v=>num(v[i])),pct(s.win[i]),pct(s.top2[i]),pct(s.top3[i])])));
+host.append(E('h3','各区間の2つ以上順位が下がる・上がる確率'),table(['馬',...Object.keys(s.loss2).map(k=>labels[k])],z.active.map((n,i)=>[name(n),...Object.keys(s.loss2).map(k=>`${pct(s.loss2[k][i])} ↓ / ${pct(s.gain2[k][i])} ↑`)])));
+if(s.late)host.append(E('h3','終盤の相対能力（4段階）'),table(['馬','上がり3Fの平均との差推定','終盤能力Lv'],z.active.map((n,i)=>[name(n),num(s.late.relative_seconds[i])+'秒',s.late.level[i]])),E('small','中央値との相対差。プラスは速い推定。追う強さ・加速度・実際の体力残量ではありません。'));
+}
+async function refresh(){try{let a=await fetch('data/stats.json',{cache:'no-store'});if(a.ok){stats=(await a.json()).motion_research;sig='';render()}}catch{}}
+setInterval(()=>{try{render()}catch{}},2000);setInterval(refresh,60000);refresh();render();})();
+
+</script>
 </html>
