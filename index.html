@@ -1820,4 +1820,41 @@ refresh();setInterval(render,2000);setInterval(refresh,60000);
 })();
 
 </script>
+<script>
+// KeibaAI prediction risk v1 — prospective warnings; no prediction edits.
+(function(){'use strict';
+const E=(tag,t)=>{let e=document.createElement(tag);if(t!=null)e.textContent=t;return e};
+const pct=x=>Number.isFinite(x)?(100*x).toFixed(1)+'%':'—';
+let host,sig='';
+const day=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const fresh=(r,x)=>x&&r.date===day()&&!r.completed&&Date.parse(x.start)>Date.now()&&Date.parse(x.at)<=Date.now()&&Date.now()-Date.parse(x.at)<=900000;
+function table(headers,rows){const t=E('table'),tr=E('tr');headers.forEach(h=>tr.append(E('th',h)));t.append(tr);for(const row of rows){let a=E('tr');row.forEach(v=>a.append(E('td',v)));t.append(a)}let d=E('div');d.style.overflowX='auto';d.append(t);return d}
+function warning(t,level){const p=E('p',t);p.style.fontWeight='bold';p.style.color=level==='強注意'?'#ff8585':level==='注意'||level==='未確認'?'#f5bf66':'inherit';return p}
+function render(){
+ let r,all;try{r=current();all=races}catch{return}if(!r||!Array.isArray(all))return;
+ if(!host){let near=document.getElementById('raceMeta')?.closest('section')||document.getElementById('keiba-elite-panel');if(!near)return;host=E('section');host.id='keiba-prediction-risk';near.after(host)}
+ const x=r.prediction_risk,review=r.prediction_risk_review;
+ const alerts=all.filter(z=>fresh(z,z.prediction_risk)&&['強注意','注意','未確認'].includes(z.prediction_risk.level)).sort((a,b)=>({強注意:0,注意:1,未確認:2}[a.prediction_risk.level]-({強注意:0,注意:1,未確認:2}[b.prediction_risk.level]))||Date.parse(a.prediction_risk.start)-Date.parse(b.prediction_risk.start));
+ let key=JSON.stringify([r.date,r.venue,r.race,x,review,alerts.map(z=>[z.venue,z.race,z.prediction_risk]),Math.floor(Date.now()/10000)]);if(key===sig)return;sig=key;
+ host.replaceChildren(E('h2','競走異常値・予測リスク検知AI'),E('small','統計的な注意信号です。不正の有無・騎手の意図は判定しません。警告なしも的中や安全を保証しません。'),E('h3',r.venue+' '+r.race+'R'));
+ if(fresh(r,x)){
+   host.append(warning(x.level,x.level));
+   if(x.flags.length)for(const f of x.flags)host.append(E('p','⚠ '+f.text));
+   if(x.gaps.length)host.append(E('small','未確認：'+x.gaps.join(' / ')));
+   if(Number.isFinite(x.market_difference))host.append(E('p','市場とELITEの分布差：'+pct(x.market_difference)));
+   if(x.market_move)host.append(E('p','市場シェア最大変動：'+(100*x.market_move.max_change).toFixed(1)+'ポイント（'+x.market_move.minutes+'分間）'));
+   if(x.odds_at)host.append(E('small','オッズ取得 '+new Date(x.odds_at).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})));
+   if(x.favorite_history){let a=x.favorite_history;host.append(E('p','当地・過去確定人気1位：'+a.n+'R / 単勝率 '+pct(a.win_rate)+' / 複勝圏外 '+pct(a.outside_place_rate)))}
+   if(x.venue_accuracy){let a=x.venue_accuracy;host.append(E('p','当地・同ELITEモデル：'+a.n+'R / 実測本命勝率 '+pct(a.hit_rate)+' / 平均推定 '+pct(a.mean_top_p)))}
+   if(x.rider_history?.length){let d=E('details');d.append(E('summary','騎手・調教師ペアの過去成績（参考）'),E('small','直近365日・確定レースの記述統計。馬の実力等の影響を含み、不正や因果関係を示すものではありません。'),table(['馬番','騎乗数','勝率','人気照合数','人気対着順の平均差','ペア数','ペア勝率','ペア複勝率'],x.rider_history.map(a=>[a.no,a.jockey_n,pct(a.jockey_win),a.popularity_n,Number.isFinite(a.popularity_residual)?a.popularity_residual.toFixed(3):'—',a.pair_n,pct(a.pair_win),pct(a.pair_place)])));host.append(d)}
+ }else if(review){host.append(E('p','結果確定後の振り返り：勝ち馬の保存予想勝率 '+pct(review.winner_probability)+(review.unexpected?'（5%未満の低確率結果）':'')));host.append(E('small','発走前警告とは別の事後評価。'))}
+ else host.append(warning('未確認：最新の発走前診断を取得待ち','未確認'));
+ host.append(E('h3','全場｜警告・未確認レース'));
+ if(alerts.length)host.append(table(['レース','状態','理由'],alerts.map(z=>[z.venue+' '+z.race+'R',z.prediction_risk.level,z.prediction_risk.flags.map(f=>f.text).concat(z.prediction_risk.gaps).join(' / ')])));
+ else host.append(E('p','現在表示できる警告・未確認レースなし（未取得を含む）'));
+ host.append(E('small','閾値は暫定。過去の予測確率や結果に基づく参考情報であり、購入判断・資金配分を自動化しません。'));
+}
+render();setInterval(()=>{try{render()}catch(e){console.warn('prediction risk',e.message)}},3000);
+})();
+</script>
 </html>

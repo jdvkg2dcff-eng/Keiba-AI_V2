@@ -148,6 +148,14 @@ def main():
         print('OFFICIAL ODDS:',json.dumps(summary['official_odds'],ensure_ascii=False),flush=True)
     except Exception as exc:
         print('OFFICIAL ODDS status warning:',type(exc).__name__,flush=True)
+    try:
+        from keiba_prediction_risk import run as prediction_risk
+        summary['prediction_risk']=prediction_risk(data,current,history+[current],a.state)
+        print('PREDICTION RISK:',summary['prediction_risk']['counts'],flush=True)
+    except Exception as exc:
+        for r in data:r.pop('prediction_risk',None)
+        summary['prediction_risk']={'error':type(exc).__name__}
+        print('PREDICTION RISK unavailable:',type(exc).__name__,flush=True)
     path=Path(a.out);  path.parent.mkdir(parents=True,exist_ok=True); temp=path.with_suffix('.tmp'); temp.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding='utf-8'); temp.replace(path)
     path.with_name('stats.json').write_text(json.dumps(summary,ensure_ascii=False,allow_nan=False),encoding='utf-8')
     print(len(data),'races;',sum(len(g['horses']) for g in data),'runners;',sum(bool(h['ratings']) for g in data for h in g['horses']),'with ratings')
